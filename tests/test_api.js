@@ -1,6 +1,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+const { cleanSrc } = require('./harness');
 
 console.log("=== Running API Unit Tests ===");
 
@@ -11,12 +12,12 @@ const constantsPath = path.join(__dirname, '..', 'src', 'constants.js');
 // Load version from version.txt for placeholder replacement
 const versionSnippet = fs.readFileSync(path.join(__dirname, '..', 'version.txt'), 'utf8').trim();
 
-let apiCode = fs.readFileSync(apiPath, 'utf8');
-let constantsCode = fs.readFileSync(constantsPath, 'utf8');
-
-// Strip exports and imports for VM
-apiCode = apiCode.replace(/export /g, '').replace(/import .*? from .*?;/g, '');
-constantsCode = constantsCode.replace(/export /g, '').replace(/{{VERSION}}/g, versionSnippet);
+// Strip exports and imports for VM (harness cleanSrc). constants.js still holds
+// build placeholders, so its {{VERSION}} token is replaced before running the
+// transformed source with vm directly (loadModules can only run files as-is).
+const apiCode = cleanSrc(fs.readFileSync(apiPath, 'utf8'));
+const constantsCode = cleanSrc(fs.readFileSync(constantsPath, 'utf8'))
+    .replace(/{{VERSION}}/g, versionSnippet);
 
 // 2. Setup Mock Environment
 const sandbox = {

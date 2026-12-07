@@ -1,6 +1,4 @@
-const fs = require('fs');
-const vm = require('vm');
-const path = require('path');
+const { loadModules } = require('./harness');
 
 // CLI flag: run only the simulated all-403 failure scenario (QA fail evidence).
 const onlyFailScenario = process.argv.includes('--fail-scenario');
@@ -23,7 +21,9 @@ const WIKI_MATCH = 'de.wikipedia.org';
 const COMMONS_MATCH = 'commons.wikimedia.org';
 const OPENVERSE_MATCH = 'api.openverse.org';
 
-const sandbox = {
+// Sandbox overrides for tests/harness.js; the harness owns loading.
+let sandbox;
+const overrides = {
     console: {
         log: (...args) => console.log(...args),
         warn: (...args) => console.warn(...args),
@@ -91,21 +91,10 @@ function resetSandboxState() {
 
 // 2. Load Source Code
 // constants.js is loaded into the same sandbox so LS and the DISH_IMAGE_*
-// constants carry their real values. const/let at the top level are promoted
-// to var so they leak onto the sandbox object (same trick as tests/_langLoader.js).
-function cleanSource(sourceCode) {
-    return sourceCode
-        .replace(/^import\s+[\s\S]*?from\s+['"].*?['"];?/gm, '')
-        .replace(/\bexport\s+/g, '')
-        .replace(/^(const|let) /gm, 'var ');
-}
-
-vm.createContext(sandbox);
+// constants carry their real values. tests/harness.js strips imports/exports
+// and promotes top-level const/let to var so they leak onto the sandbox object.
 try {
-    for (const file of ['constants.js', 'image_search.js']) {
-        const raw = fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
-        vm.runInContext(cleanSource(raw), sandbox, { filename: file });
-    }
+    sandbox = loadModules(['src/constants.js', 'src/image_search.js'], overrides);
 } catch (e) {
     console.error("Error loading source in sandbox:", e);
     process.exit(1);

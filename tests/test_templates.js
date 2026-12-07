@@ -1,16 +1,8 @@
-const fs = require('fs');
-const vm = require('vm');
-const path = require('path');
+const { lang } = require('./harness');
 
 console.log('=== Running Template Unit Tests ===');
 
-const sandbox = { console };
-vm.createContext(sandbox);
-
-const templatesPath = path.join(__dirname, '..', 'src', 'lang', 'templates.js');
-const templatesCode = fs.readFileSync(templatesPath, 'utf8');
-const cleanedTemplatesCode = templatesCode.replace(/export /g, '');
-vm.runInContext(cleanedTemplatesCode, sandbox);
+const sb = lang.load({}, ['templates']);
 
 function assert(condition, message) {
   if (!condition) {
@@ -28,7 +20,7 @@ function assertEquals(actual, expected, message) {
   }
 }
 
-const matchTemplate = sandbox.matchTemplate;
+const matchTemplate = sb.matchTemplate;
 
 console.log('Testing template matches...');
 

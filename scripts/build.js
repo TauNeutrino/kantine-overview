@@ -399,14 +399,9 @@ function stepInstaller(ctx) {
 function stepTests(ctx) {
   const VERSION = ctx.VERSION;
   log('\n■ Running tests...');
-  // Build-integrated tests from old build-bookmarklet.sh
-  const tests = [
-    'tests/test_utils.js',
-    'test_logic.js',
-    'tests/test_dom.js',
-    'tests/test_lang_regression.js',
-    'tests/stats-tracker.test.js',
-  ];
+  // One list for npm test, CI and the build: tests/manifest.js. dist/ exists
+  // by now, so bundle-dependent tests run here too.
+  const tests = require('../tests/manifest.js').tests.map((t) => t.file);
   let allPassed = true;
   for (const t of tests) {
     if (!runNodeTest(t)) allPassed = false;

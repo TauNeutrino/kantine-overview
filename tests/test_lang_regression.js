@@ -13,37 +13,12 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const { lang } = require('./harness');
+
 const ROOT = path.join(__dirname, '..');
 const SNAPSHOT_PATH = path.join(__dirname, 'lang_regression_snapshot.json');
 
-function cleanSrc(src) {
-  return src
-    .replace(/export /g, '')
-    .replace(/import .*? from .*?;/g, '')
-    .replace(/^(const|let) /gm, 'var ');
-}
-
-const LANG_MODULES = [
-  'types.js',
-  'normalize.js',
-  'templates.js',
-  'langModel.js',
-  'langModelSeed.js',
-  'loanwords.js',
-  'alignTrailing.js',
-  'blockFormat.js',
-  'segment.js',
-  'boundary.js',
-  'score.js',
-  'dishes.js',
-  'splitter.js',
-];
-
-eval(
-  LANG_MODULES
-    .map((file) => cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang', file), 'utf8')))
-    .join('\n')
-);
+const sb = lang.load();
 
 const UPDATE = process.env.UPDATE_LANG_SNAPSHOT === '1';
 const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT_PATH, 'utf8'));
@@ -111,7 +86,7 @@ for (const dataset of snapshot.datasets) {
   const infoLoss = [];
 
   items.forEach((item, index) => {
-    const result = splitLanguage(item.text);
+    const result = sb.splitLanguage(item.text);
     const de = result.de || '';
     const en = result.en || '';
 

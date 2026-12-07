@@ -1,6 +1,4 @@
-const fs = require('fs');
-const vm = require('vm');
-const path = require('path');
+const { loadModules } = require('./harness');
 
 console.log("=== Running Stats Tracker Unit Tests ===");
 
@@ -28,7 +26,9 @@ const mockCrypto = {
     }
 };
 
-const sandbox = {
+// Sandbox overrides for tests/harness.js; the harness owns loading.
+let sandbox;
+const overrides = {
     console: console,
     localStorage: mockLocalStorage,
     crypto: mockCrypto,
@@ -45,27 +45,8 @@ const sandbox = {
     Math: Math
 };
 
-const statsHashPath = path.join(__dirname, '..', 'src', 'stats-hash.js');
-const statsTrackerPath = path.join(__dirname, '..', 'src', 'stats-tracker.js');
-
-const statsHashCode = fs.readFileSync(statsHashPath, 'utf8');
-const statsTrackerCode = fs.readFileSync(statsTrackerPath, 'utf8');
-
-function cleanSrc(src) {
-    return src
-        .replace(/export\s+{[^}]*};?/g, '')
-        .replace(/export\s+/g, '')
-        .replace(/import\s+.*?from\s+['"][^'"]+['"];?/g, '')
-        .replace(/^(const|let) /gm, 'var ');
-}
-
-const cleanedHashCode = cleanSrc(statsHashCode);
-const cleanedTrackerCode = cleanSrc(statsTrackerCode);
-
-vm.createContext(sandbox);
 try {
-    vm.runInContext(cleanedHashCode, sandbox);
-    vm.runInContext(cleanedTrackerCode, sandbox);
+    sandbox = loadModules(['src/stats-hash.js', 'src/stats-tracker.js'], overrides);
 } catch (e) {
     console.error("Error loading source code in sandbox:", e);
     process.exit(1);

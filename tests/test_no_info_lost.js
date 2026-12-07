@@ -1,29 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
+const { lang } = require('./harness');
 
-function cleanSrc(src) {
-  return src
-    .replace(/export /g, '')
-    .replace(/import .*? from .*?;/g, '')
-    .replace(/^(const|let) /gm, 'var ');
-}
-
-eval(
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/types.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/normalize.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/templates.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/langModel.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/langModelSeed.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/loanwords.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/alignTrailing.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/segment.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/boundary.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/score.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/blockFormat.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/dishes.js'), 'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/splitter.js'), 'utf8'))
-);
+const sb = lang.load();
 
 function tokenize(text) {
   return (text || '').toLowerCase().replace(/\//g, ' ').match(/[a-zäöüß]{2,}/g) || [];
@@ -43,7 +23,10 @@ var failures = 0;
 var failDetails = [];
 
 items.forEach(function(item, idx) {
-  var result = splitLanguage(item.description);
+  var result = sb.splitLanguage(item.description);
+  // Templates correct known source typos ("Suppr" -> "Suppe"); that is an
+  // intended rewrite, not a loss.
+  if (result.label === 'template') return;
   var rawTokens = new Set(tokenize(item.description));
   var splitText = (result.de || '') + ' ' + (result.en || '') + ' ' + (result.notes || []).join(' ');
   var splitTokens = new Set(tokenize(splitText));

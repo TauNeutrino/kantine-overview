@@ -1,18 +1,7 @@
-const fs = require('fs');
-const path = require('path');
 const assert = require('assert');
+const { loadModules } = require('./harness');
 
-const ROOT = path.join(__dirname, '..');
-function cleanSrc(s) {
-  return s.replace(/export /g, '').replace(/import .*? from .*?;/g, '').replace(/^(const|let) /gm, 'var ');
-}
-
-const srcPath = path.join(__dirname, '../src/lang/langModel.js');
-
-const code = cleanSrc(fs.readFileSync(srcPath, 'utf8'));
-const loanWordCode = cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/loanwords.js'), 'utf8'));
-
-eval(loanWordCode + '\n' + code);
+const sb = loadModules(['src/lang/loanwords.js', 'src/lang/langModel.js']);
 
 const TINY_MODEL = {
   version: 'test',
@@ -22,7 +11,7 @@ const TINY_MODEL = {
   funcEn: ['with', 'and']
 };
 
-const m = createLangModel(TINY_MODEL);
+const m = sb.createLangModel(TINY_MODEL);
 
 const result1 = m.scoreCharAffinities('Faschierter Braten');
 assert(Array.isArray(result1), 'scoreCharAffinities returns array');

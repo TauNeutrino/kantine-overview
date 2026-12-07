@@ -36,7 +36,7 @@ This is a **live production system** with real financial impact. See `.agent/rul
 | Modify state shape | `src/state.js` | Singleton module-level vars + setters |
 | Add API endpoints / headers | `src/api.js`, `src/constants.js` | Constants registry in `constants.js` |
 | Change build outputs | `scripts/build.js`, `webpack.config.js` | Build is 10 steps, includes tests |
-| Update tests | `tests/`, `test_logic.js` | VM-sandboxed tests; see `tests/AGENTS.md` |
+| Update tests | `tests/`, `test_logic.js` | List tests in `tests/manifest.js`, load src via `tests/harness.js`; see `tests/AGENTS.md` |
 | Change stats dashboard / usage charts | `stats/index.html` | Chart.js dashboard; CI copies `stats/` to `dist/stats/` |
 | Train language model | `tools/train-langmodel.js` | Writes `src/lang/langModelSeed.js` |
 
@@ -83,7 +83,7 @@ Highest-centrality symbols (ranked by cross-file references):
 
 ```bash
 npm run build          # Webpack → Terser → inject placeholders → tests → size guard
-npm test               # Run the 5 standalone Node tests (needs built dist/ first)
+npm test               # Run every test in tests/manifest.js (bundle tests need dist/ first)
 npm run release        # Bump patch version + commit + push to main — CI/CD does build, deploy and tag
 npm run train-langmodel # Regenerate src/lang/langModelSeed.js from fixture data
 ```

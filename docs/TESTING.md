@@ -10,46 +10,34 @@ Diese Anleitung beschreibt, wie Tests für das Web-Bookmarklet ausgeführt und g
 npm test
 ```
 
-Dies führt folgende Tests aus (konfiguriert in `package.json`):
-- `tests/test_utils.js` – Utility-Funktionen
-- `tests/test_actions.js` – Business Logic
-- `tests/test_logic.js` – Kernlogik
+Die Liste der Tests steht in `tests/manifest.js` — einmal, und sowohl `npm test` als auch der Build (`npm run build`, Schritt „Running tests“) lesen sie. CI führt `npm run build` aus; ein Test gehört damit genau dann zur Absicherung, wenn er im Manifest steht. Details: `tests/AGENTS.md`.
+
+```bash
+node scripts/run-tests.js              # alles (braucht dist/ für Bundle-Tests)
+node scripts/run-tests.js --no-bundle  # nur Tests ohne Build
+node scripts/run-tests.js splitter dom # Teilmenge (Teilstring-Treffer)
+node scripts/run-tests.js --list       # Auswahl anzeigen
+```
 
 ## Einzelne Tests ausführen
 
 ```bash
 node tests/test_utils.js
 node tests/test_actions.js
-node tests/test_logic.js
+node test_logic.js
 node tests/test_api.js
 node tests/test_dom.js
-node tests/test_security.js
 ```
 
-## Verfügbare Testdateien
+## Testdateien
 
-Das Verzeichnis `tests/` enthält 18 Testdateien:
+Im Manifest eingetragen (21): `test_utils`, `test_actions`, `test_api`, `stats-tracker.test`, `test_image_search`, `test_worker_scoring`, `test_langmodel`, `test_templates`, `test_normalize`, `test_segment`, `test_boundary`, `test_score`, `test_align_trailing`, `test_block_format`, `test_splitter`, `test_heatmap`, `test_lang_regression` (Sprach-Regressionsgate), `test_no_info_lost` (kein Informationverlust beim Split), sowie mit Build `test_logic`, `stats-integration.test`, `test_dom` und `auto-update-bootloader.test`.
 
-| Datei | Beschreibung |
-|-------|-------------|
-| `test_utils.js` | Hilfsfunktionen |
-| `tests/test_actions.js` | Business Logic (Aktionen) |
-| `test_logic.js` | Kernlogik |
-| `test_api.js` | API-Integration |
-| `test_dom.js` | UI-DOM Tests (JSDOM) |
-| `test_security.js` | Sicherheitsrelevante Tests |
-| `test_langmodel.js` | Spracherkennungsmodell |
-| `test_splitter.js` | Text-Splitter |
-| `test_segment.js` | Segmentierung |
-| `test_normalize.js` | Normalisierung |
-| `test_score.js` | Scoring |
-| `test_boundary.js` | Grenzfälle |
-| `test_no_info_lost.js` | Informationsverlust |
-| `test_templates.js` | Templates |
-| `auto-update-bootloader.test.js` | Auto-Update Bootloader (Version-Check, Cache, CDN-Pfade) |
-| `stats-tracker.test.js` | Stats-Tracking & Gist-Flush |
-| `stats-integration.test.js` | Stats-Integration |
-| `benchmark_tags.js` | Performance-Benchmarks |
+In Quarantäne: keine.
+
+Keine Tests: `benchmark_tags.js` (Benchmark), `harness.js` (Sandbox-Loader für alle Tests).
+
+Module aus `src/` werden in Tests über `tests/harness.js` geladen (`loadModules`, `lang.load`), nicht per eigenem Regex und `vm`-Kontext pro Datei.
 
 ## Manuelles UI-Testing
 

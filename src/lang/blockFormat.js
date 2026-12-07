@@ -99,6 +99,12 @@ function mergeAddenda(courses) {
     for (const course of courses) {
         if (merged.length > 0 && ADDENDUM_RE.test(course.text)) {
             const previous = merged[merged.length - 1];
+            // The addendum carries its own anchor ("mit Spiralen (AC)"). The
+            // code of the dish it continues stays with that dish in the text,
+            // otherwise it is lost when the addendum's code takes over.
+            if (previous.code && course.code && previous.code !== course.code) {
+                previous.text += ` (${previous.code})`;
+            }
             previous.text += ' ' + course.text;
             previous.code = course.code;
             if (course.enInline) previous.enInline = (previous.enInline ? previous.enInline + ' ' : '') + course.enInline;
@@ -268,6 +274,30 @@ function mixedWithNeutralTail(text, langModel) {
     return langModel.scoreLang(words[words.length - 1]) >= -2;
 }
 
+// A German segment can hold two dishes behind one allergen anchor
+// ("Zucchini Zitronencremesuppe, Süsskartkoffel Brokkolicurry (AFN)"): the
+// translation block then has one part more than there are anchored segments.
+// Last-resort variant: every comma phrase of a course becomes its own course,
+// and the allergen code stays with the phrase it follows in the source. Only
+// read over a purely English translation block: a German word glued to it
+// ("Melone, vegetable soup ... / ... / melon") makes the part count unreliable,
+// and the comma then lists ingredients ("Salat mit Hühnerfleisch, Croutons").
+function splitCommaCourses(merged, englishBlock, langModel) {
+    if (merged.some(c => c.enInline)) return null;
+    if (!splitTopLevel(englishBlock).every(p => classifySegment(p, langModel) !== 'de')) return null;
+    const split = [];
+    for (const course of merged) {
+        const phrases = splitTopLevelBy(course.text, ',');
+        phrases.forEach((text, i) => {
+            // A code folded into the text by mergeAddenda() stays with its phrase.
+            const folded = text.match(/\(([A-Z]{1,10}(?:,\s*[A-Z]{1,10})*)\)/);
+            const isLast = i === phrases.length - 1;
+            split.push({ text, code: isLast ? course.code : (folded ? folded[1] : ''), enInline: '' });
+        });
+    }
+    return split.length > merged.length ? split : null;
+}
+
 // Reads the German-block/English-block menu shape. Returns null when the text
 // is not that shape (slash format, single course, no readable structure) so the
 // caller can fall back to the regular pipeline.
@@ -380,7 +410,8 @@ export function splitBlockFormat(normalizedText, langModel) {
     }
 
     const merged = mergeAddenda(courses);
-    if (merged.length < 2) return null;
+    const commaSplit = englishBlock ? splitCommaCourses(merged, englishBlock, langModel) : null;
+    if (merged.length < 2 && !commaSplit) return null;
 
     if (!englishBlock) {
         if (!merged.some(c => c.enInline)) return null;
@@ -400,8 +431,11 @@ export function splitBlockFormat(normalizedText, langModel) {
     // matches the English fragments structurally; a trivial distribution
     // (one target swallowing the whole block) only wins when no variant can
     // distribute the block properly.
-    const variants = [merged];
-    if (merged.length !== courses.length) variants.push(courses.map(c => ({ ...c })));
+    // A single merged course has no structure to distribute over; only the
+    // comma variant can read it, otherwise the regular pipeline takes over.
+    const variants = merged.length >= 2 ? [merged] : [];
+    if (merged.length >= 2 && merged.length !== courses.length) variants.push(courses.map(c => ({ ...c })));
+    if (commaSplit) variants.push(commaSplit);
 
     let chosen = null;
     for (const variant of variants) {
@@ -430,6 +464,8 @@ export function splitBlockFormat(normalizedText, langModel) {
         });
         return buildResult(scored, normalizedText, langModel);
     }
+
+    if (merged.length < 2) return null;
 
     // Graceful tier: German side stays per course, every English piece stays in order.
     const inlinePieces = dropDuplicates(

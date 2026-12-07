@@ -1,21 +1,7 @@
-const fs = require('fs');
-const path = require('path');
 const assert = require('assert');
+const { loadModules } = require('./harness');
 
-// Read the code and strip the export
-const ROOT = path.join(__dirname, '..');
-function cleanSrc(s) {
-  return s.replace(/export /g, '').replace(/import .*? from .*?;/g, '').replace(/^(const|let) /gm, 'var ');
-}
-
-const srcPath = path.join(__dirname, '../src/lang/langModel.js');
-
-const langModelCode = cleanSrc(fs.readFileSync(srcPath, 'utf8'));
-const loanWordCode = cleanSrc(fs.readFileSync(path.join(ROOT, 'src/lang/loanwords.js'), 'utf8'));
-
-// Eval the code in this context with loanwords available
-const code = loanWordCode + '\n' + langModelCode;
-eval(code);
+const sb = loadModules(['src/lang/loanwords.js', 'src/lang/langModel.js']);
 
 const TINY_MODEL = {
   version: 'test',
@@ -25,7 +11,7 @@ const TINY_MODEL = {
   funcEn: ['with', 'and', 'on', 'from', 'the']
 };
 
-const m = createLangModel(TINY_MODEL);
+const m = sb.createLangModel(TINY_MODEL);
 
 // German phrase scores higher DE
 const s1 = m.scorePhrase("Faschierter Braten mit Püree und Karotten");

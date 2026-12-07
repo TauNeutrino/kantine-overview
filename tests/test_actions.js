@@ -1,13 +1,12 @@
-const fs = require('fs');
-const vm = require('vm');
-const path = require('path');
+const { loadModules } = require('./harness');
 
 console.log("=== Running Actions Unit Tests: isCacheFresh ===");
 
 // 1. Setup Mock Environment
 let mockNowValue = Date.now();
 
-const sandbox = {
+let sandbox;
+const overrides = {
     console: console,
     localStorage: {
         _data: {},
@@ -64,20 +63,10 @@ const sandbox = {
     setCurrentYear: () => { }
 };
 
-// 2. Load Source Code
-const actionsPath = path.join(__dirname, '..', 'src', 'actions.js');
-let actionsCode = fs.readFileSync(actionsPath, 'utf8');
-
-// Use more robust regex to strip imports and exports
-// This handles multi-line imports and ensures 'export' is only matched at start of lines or after whitespace
-const cleanedActionsCode = actionsCode
-    .replace(/^import\s+[\s\S]*?from\s+['"].*?['"];?/gm, '')
-    .replace(/\bexport\s+/g, '')
-    .replace(/import\(.*?\)\.then\(.*?\);/g, '');
-
-vm.createContext(sandbox);
+// 2. Load Source Code via the shared harness (strips imports/exports, promotes
+// top-level const/let to var, runs src/actions.js in one vm sandbox).
 try {
-    vm.runInContext(cleanedActionsCode, sandbox);
+    sandbox = loadModules(['src/actions.js'], overrides);
 } catch (e) {
     console.error("Error loading actions.js in sandbox:", e);
     process.exit(1);

@@ -1,13 +1,15 @@
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+const { cleanSrc } = require('./harness');
 
 console.log("=== Running Worker Scoring Unit Tests: relevance ===");
 
 // Load cloudflare-worker/worker.js into a vm sandbox so the scoring helpers
-// can be unit-tested without deploying. Pattern: strip `export default`
-// (bare `default` would be a syntax error), promote top-level const/let to
-// var so declarations leak onto the sandbox object (tests/_langLoader.js trick).
+// can be unit-tested without deploying. `export default` cannot survive
+// harness cleanSrc (it would strip `export ` and leave bare `default`), so the
+// file is transformed first and then cleaned with harness cleanSrc, which
+// promotes top-level const/let to var so declarations leak onto the sandbox.
 class SandboxResponse {
     constructor(body, init) {
         this._body = body;
@@ -30,9 +32,10 @@ const sandbox = {
 };
 
 const workerPath = path.join(__dirname, '..', 'cloudflare-worker', 'worker.js');
-const workerSource = fs.readFileSync(workerPath, 'utf8')
-    .replace('export default', 'const __workerModule =')
-    .replace(/^(const|let) /gm, 'var ');
+const workerSource = cleanSrc(
+    fs.readFileSync(workerPath, 'utf8')
+        .replace('export default', 'const __workerModule =')
+);
 
 vm.createContext(sandbox);
 try {

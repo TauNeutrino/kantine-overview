@@ -7,3 +7,7 @@ __pycache__/
 .omo/
 test_eval*.js
 test_split.js
+.slim/
+
+# CodeGraph index (local, never commit)
+.codegraph/

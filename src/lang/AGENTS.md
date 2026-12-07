@@ -2,7 +2,7 @@
 
 ## OVERVIEW
 
-`src/lang/` splits mixed German/English menu descriptions into `{ de, en }` parts. The only public API is `splitDishName()` exported by `splitter.js`.
+`src/lang/` splits mixed German/English menu descriptions into `{ de, en }` parts. The only public interface is `splitLanguage()` exported by `splitter.js`.
 
 ## PIPELINE
 
@@ -23,7 +23,7 @@
 
 ## WHERE TO LOOK
 
-- Public entry point → `splitter.js` (`splitLanguage`, `splitDishName`).
+- Public entry point → `splitter.js` (`splitLanguage`).
 - Model internals → `langModel.js`.
 - Seed data → `langModelSeed.js` (generated, read-only).
 - Text cleanup → `normalize.js`.
@@ -38,14 +38,14 @@
 - Regenerate seed: `node tools/train-langmodel.js` writes `src/lang/langModelSeed.js`.
 - Evaluate accuracy: `node tools/eval-splitter.js`.
 - ESM export helpers: `tools/export-seed.mjs`, `tools/export-test-vectors.mjs`.
-- Tests use `tests/_langLoader.js`, a CommonJS VM sandbox that strips ES6 import/export so lang modules run under Node.
-- Lang tests: `test_splitter.js`, `test_segment.js`, `test_boundary.js`, `test_normalize.js`, `test_templates.js`, `test_score.js`, `test_langmodel.js`, `test_align_trailing.js`, `test_heatmap.js`.
-- Only `test_heatmap.js` runs with `npm test`; run the rest manually.
+- Tests load these modules through `tests/harness.js` (`lang.load()`), a CommonJS VM sandbox that strips ES6 import/export so lang modules run under Node.
+- Lang tests: `test_splitter.js`, `test_block_format.js`, `test_segment.js`, `test_boundary.js`, `test_normalize.js`, `test_templates.js`, `test_score.js`, `test_langmodel.js`, `test_align_trailing.js`, `test_heatmap.js`, `test_no_info_lost.js` (no token of the source text may vanish from a non-template split).
+- Every lang test is listed in `tests/manifest.js` and runs with `npm test`, the build and CI.
 - `tests/test_lang_regression.js` is the CI gate for this subsystem: it replays every known menu text (menu-cache fixture + live weeks) and compares the split against `tests/lang_regression_snapshot.json`. Regenerate after an intended change with `UPDATE_LANG_SNAPSHOT=1 node tests/test_lang_regression.js`.
 
 ## CONVENTIONS
 
 - Only `splitter.js` is imported from outside `src/lang/`.
 - `langModelSeed.js` must never be hand-edited; regenerate it with `tools/train-langmodel.js`.
-- All lang modules are ES6; Node tests load them via `tests/_langLoader.js`.
+- All lang modules are ES6; Node tests load them via `tests/harness.js`, never with `require`.
 - Keep language-specific heuristics in the matching stage, not in the orchestrator.
