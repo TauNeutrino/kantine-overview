@@ -1,5 +1,5 @@
 {
- "generated": "2026-10-22",
+ "generated": "2026-12-07",
  "datasets": [
   {
    "name": "menu-cache-2026-02..09",
@@ -1718,10 +1718,10 @@
     {
      "id": "2026-W18 2026-04-27 M2 Gourmetteller MO 1",
      "label": "high",
-     "conf": 0.88,
+     "conf": 0.84,
      "de": 3,
      "en": 3,
-     "sig": "d843d38c"
+     "sig": "1f0557cb"
     },
     {
      "id": "2026-W18 2026-04-27 M3 Basisch und Glutenarm MO 1",
@@ -5034,8 +5034,7 @@
    "source": "tests/fixtures/lang_live_weeks.json",
    "count": 80,
    "infoLoss": [
-    "kw39 | 2026-09-22 Tuesday | M3 Süß",
-    "kw44 | 2026-10-29 Thursday | M4 Ginko vegan"
+    "kw39 | 2026-09-22 Tuesday | M3 Süß"
    ],
    "expect": [
     {
@@ -5640,11 +5639,11 @@
     },
     {
      "id": "kw44 | 2026-10-29 Thursday | M4 Ginko vegan",
-     "label": "medium",
-     "conf": 0.61,
-     "de": 2,
-     "en": 2,
-     "sig": "b6586540"
+     "label": "high",
+     "conf": 0.82,
+     "de": 3,
+     "en": 3,
+     "sig": "6716edd5"
     },
     {
      "id": "kw44 | 2026-10-29 Thursday | M5 Salat mit Gebäck",

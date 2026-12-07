@@ -2,6 +2,7 @@
 
 import { splitTopLevel, GERMAN_FUNCTION_WORDS } from './alignTrailing.js';
 import { scoreSplit } from './score.js';
+import { resolveBoundary } from './boundary.js';
 
 // Bessa changed the menu layout in 2026-04: descriptions no longer interleave
 // "DE1 / EN1 DE2 / EN2" pairs. Instead one German block carries the allergen
@@ -112,6 +113,12 @@ function withCode(text, code) {
     return code ? `${text} (${code})` : text;
 }
 
+// Boundary splits cut on word joins, so a phrase can keep a trailing comma
+// ("herb sour cream,"). Trim it before the fragment becomes output text.
+function stripTrailingPunctuation(text) {
+    return text.replace(/[\s,]+$/, '');
+}
+
 function bulletList(parts) {
     return parts.length > 0 ? '• ' + parts.join('\n• ') : '';
 }
@@ -153,22 +160,22 @@ function distributeEnglish(englishBlock, targets, smallPortionCourseIndex) {
         }
         const tail = englishBlock.slice(cursor).trim();
         if (tail) parts.push(tail);
-        if (parts.length === count && parts.every(Boolean)) return parts;
+        if (parts.length === count && parts.every(Boolean)) return { parts, trivial: false };
     }
 
     // A slash-separated English block holds one course per part.
     const slashParts = splitTopLevelBy(englishBlock, '/');
-    if (slashParts.length === count) return slashParts;
+    if (slashParts.length === count) return { parts: slashParts, trivial: count === 1 };
 
     const phrases = splitTopLevel(englishBlock);
-    if (phrases.length === count) return phrases;
+    if (phrases.length === count) return { parts: phrases, trivial: false };
 
     const aligned = alignByCourseText(englishBlock, targets);
-    if (aligned) return aligned;
+    if (aligned) return { parts: aligned, trivial: false };
 
     const enIndex = englishBlock.search(SMALL_PORTION_EN_RE);
     if (count === 2 && enIndex > 0 && smallPortionCourseIndex > 0) {
-        return [englishBlock.slice(0, enIndex).trim(), englishBlock.slice(enIndex).trim()];
+        return { parts: [englishBlock.slice(0, enIndex).trim(), englishBlock.slice(enIndex).trim()], trivial: false };
     }
 
     return null;
@@ -214,6 +221,53 @@ function containsGerman(segment, langModel) {
     return false;
 }
 
+// A mixed segment ("vegetable cream soup Spinatlasagne") hides an inline
+// translation at its language boundary: the English prefix translates the
+// previous course, the German remainder opens the next one. resolveBoundary()
+// needs the German tail to score German on its own — a bare dish name
+// ("Spinatlasagne") often does not — so the caller can pass the following
+// segment's text as scoring context for the relaxed pass. The relaxed pass
+// never splits from a single-word English prefix and rejects remainders that
+// read English on their own, so a pure English segment followed by a German
+// one ("beef soup" + "mit Tomatensauce ...") stays untouched.
+function resolveInlineBoundary(text, langModel, contextText) {
+    // A remainder starting with a parenthesis is ingredient detail that
+    // belongs to the dish before the boundary, not the next course.
+    const strict = resolveBoundary(text, langModel);
+    if (strict.deCut && strict.enPart && strict.enPart !== text && !/^\(/.test(strict.deCut)) return strict;
+
+    if (!contextText || !isGermanish(contextText, langModel)) return null;
+    if (isEnglishish(text, langModel) && !mixedWithNeutralTail(text, langModel)) return null;
+
+    const words = text.trim().split(/\s+/);
+    let bestK = -1;
+    let maxScore = -Infinity;
+    for (let k = 2; k < words.length; k++) {
+        const leftText = words.slice(0, k).join(' ');
+        const rightText = words.slice(k).join(' ');
+        const leftScore = langModel.scoreLang(leftText);
+        const rightScore = langModel.scoreLang(rightText);
+        const contextScore = langModel.scoreLang(rightText + ' ' + contextText);
+        if (leftScore < -1 && rightScore > -2 && contextScore > 0 && !/^\(/.test(rightText)) {
+            const boundaryScore = -leftScore + contextScore;
+            if (boundaryScore > maxScore) { maxScore = boundaryScore; bestK = k; }
+        }
+    }
+    if (bestK !== -1) {
+        return { enPart: words.slice(0, bestK).join(' '), deCut: words.slice(bestK).join(' ') };
+    }
+    return null;
+}
+
+// True when the segment ends in a word that is neither clearly English nor
+// clearly German ("Spinatlasagne") — the signature of a mixed segment whose
+// language model scores alone are too weak for a strict boundary.
+function mixedWithNeutralTail(text, langModel) {
+    const words = text.trim().split(/\s+/);
+    if (words.length < 2) return false;
+    return langModel.scoreLang(words[words.length - 1]) >= -2;
+}
+
 // Reads the German-block/English-block menu shape. Returns null when the text
 // is not that shape (slash format, single course, no readable structure) so the
 // caller can fall back to the regular pipeline.
@@ -238,8 +292,27 @@ export function splitBlockFormat(normalizedText, langModel) {
             if (leftKind === 'de' && rightKind === 'en') return null;
             if (leftKind === 'en' && rightKind === 'de' && courses.length) {
                 attachInline(courses, left);
-                courses.push({ text: right, code: segment.code, enInline: '' });
+                // The right side can itself be mixed ("EN-tail DE-next"): its
+                // English prefix translates the new German course, the rest
+                // ("Kartoffel -Gemüsegulasch") opens that course.
+                const boundary = resolveBoundary(right, langModel);
+                if (boundary.deCut && boundary.enPart && boundary.enPart !== right) {
+                    courses.push({ text: boundary.deCut, code: segment.code, enInline: stripTrailingPunctuation(boundary.enPart) });
+                } else {
+                    courses.push({ text: right, code: segment.code, enInline: '' });
+                }
                 continue;
+            }
+            // "DE1 / EN1 DE2 (code)": the left course's inline translation is
+            // followed on the right side by the next German course — the whole
+            // right half is not English, so this is not the classic slash format.
+            if (leftKind !== 'en') {
+                const boundary = resolveBoundary(right, langModel);
+                if (boundary.deCut && boundary.enPart && boundary.enPart !== right) {
+                    courses.push({ text: left, code: '', enInline: stripTrailingPunctuation(boundary.enPart) });
+                    courses.push({ text: boundary.deCut, code: segment.code, enInline: '' });
+                    continue;
+                }
             }
             return null;
         }
@@ -285,9 +358,21 @@ export function splitBlockFormat(normalizedText, langModel) {
                 continue;
             }
             const germanLater = segments.slice(i + 1).some(s => containsGerman(s, langModel));
-            if (!segment.code && germanLater) {
-                attachInline(courses, text);
-                continue;
+            if (germanLater) {
+                // A mixed segment carries an inline translation at its language
+                // boundary; split it before falling back to the whole-segment
+                // inline attach.
+                const nextText = segments[i + 1] ? segments[i + 1].text : '';
+                const boundary = resolveInlineBoundary(text, langModel, nextText);
+                if (boundary && boundary.deCut && boundary.enPart) {
+                    attachInline(courses, stripTrailingPunctuation(boundary.enPart));
+                    courses.push({ text: boundary.deCut, code: segment.code, enInline: '' });
+                    continue;
+                }
+                if (!segment.code) {
+                    attachInline(courses, text);
+                    continue;
+                }
             }
         }
 
@@ -311,21 +396,29 @@ export function splitBlockFormat(normalizedText, langModel) {
 
     // Merging addenda is usually right ("m. Schnittlauchdip"), but it must not
     // swallow a real course ("mit Tomatensauce, Beeren Nusskuchen"). The
-    // translation block arbitrates: use the variant whose course count can be
-    // distributed across the English fragments.
+    // translation block arbitrates: prefer the variant whose distribution
+    // matches the English fragments structurally; a trivial distribution
+    // (one target swallowing the whole block) only wins when no variant can
+    // distribute the block properly.
     const variants = [merged];
     if (merged.length !== courses.length) variants.push(courses.map(c => ({ ...c })));
 
+    let chosen = null;
     for (const variant of variants) {
         const hasInline = variant.some(c => c.enInline);
         const targets = hasInline ? variant.filter(c => !c.enInline) : variant;
         if (targets.length === 0) continue;
         const portionIndex = variant.findIndex(c => SMALL_PORTION_DE_RE.test(c.text));
-        const fragments = distributeEnglish(englishBlock, targets, portionIndex);
-        if (!fragments) continue;
-
-        targets.forEach((course, i) => { course.en = fragments[i]; });
-        const scored = variant.map(course => {
+        const distributed = distributeEnglish(englishBlock, targets, portionIndex);
+        if (!distributed) continue;
+        if (!chosen || (chosen.trivial && !distributed.trivial)) {
+            targets.forEach((course, i) => { course.en = distributed.parts[i]; });
+            chosen = { variant, trivial: distributed.trivial };
+        }
+        if (!chosen.trivial) break;
+    }
+    if (chosen) {
+        const scored = chosen.variant.map(course => {
             const english = course.en || course.enInline;
             return {
                 de: withCode(course.text, course.code),

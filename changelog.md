@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Splitter: gemischte Segmente ohne Komma an der Sprachgrenze geteilt**: Hybrid-Freitagsmenüs fielen in zwei neue Fehlerklassen. (1) Leerzeichen-getrennte Segmente mit Allergencode und Inline-Übersetzung (`Gemüsecremesuppe (L) vegetable cream soup Spinatlasagne (AFO) …`) wurden als Ganzes der EN-Seite zugeschlagen und erzeugten in der DE-Spalte englische Texte — die Inline-Übersetzungs-Logik griff nur bei Komma-Phrasen. (2) Im klassischen Slash-Format mit anschließendem Block (`Lauchcremesuppe / leek cream soup Kartoffel -Gemüsegulasch (L) …`) wurde die rechte Slash-Hälfte, wenn sie selbst gemischt (eng + de) ist, nicht an der Sprachgrenze geteilt und der Text fiel in die reguläre Pipeline mit falscher Kurszuordnung. Neu: `resolveInlineBoundary()` (nutzt `resolveBoundary()` mit relaxed Kontext-Scoring, Guards gegen False Splits, z. B. Zutaten-Klammern), gemischte rechte Slash-Hälften, und eine Varianten-Arbitration, die strukturelle Verteilungen der EN-Phrasen bevorzugt. Fixes #31 und #32. Regressionstests in `tests/test_block_format.js`; Snapshot-Diff: 2 Fälle, beide Verbesserungen (kw44 Ginko medium→high, exakt dieser Bugtyp).
+
+### Changed
+
 ## [2.3.2] - 2026-11-27
 
 ### Fixed

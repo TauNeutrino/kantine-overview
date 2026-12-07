@@ -122,4 +122,33 @@ assert(countBullets(sauceCue.de) === 3, 'sauce-cue de 3 courses');
 assert(!/Roasted Chicken/.test(sauceCue.de), 'sauce-cue de has no english main');
 assert(sauceCue.de.includes('Donut (ACGH)'), 'sauce-cue de dessert');
 
+// --- GitHub #31: mixed space-separated segment with allergen code ---
+// "vegetable cream soup Spinatlasagne" (AFO) is one segment: the English
+// prefix translates the soup, "Spinatlasagne" opens the next German course.
+const issue31 = splitLanguage('Gemüsecremesuppe (L) vegetable cream soup  Spinatlasagne (AFO) mit Tomatensauce, Schoko-Himbeerkuchen (AF)  spinach lasagne with tomato sauce, cholate raspberry cake');
+assert(countBullets(issue31.de) === 3, 'issue31 de 3 courses');
+assert(countBullets(issue31.en) === 3, 'issue31 en 3 courses');
+assert(issue31.de.includes('Gemüsecremesuppe (L)'), 'issue31 de soup');
+assert(issue31.de.includes('Spinatlasagne'), 'issue31 de lasagne stays german');
+assert(!hasEnglishWord(issue31.de), 'issue31 de has no english text');
+assert(issue31.en.includes('vegetable cream soup'), 'issue31 en soup translation');
+assert(issue31.en.includes('spinach lasagne with tomato sauce'), 'issue31 en lasagne translation');
+assert(issue31.en.includes('cholate raspberry cake'), 'issue31 en dessert keeps source typo');
+assert(!hasGermanWord(issue31.en), 'issue31 en has no german text');
+
+// --- GitHub #32: slash whose right half is itself mixed (EN + DE) ---
+// "Lauchcremesuppe / leek cream soup Kartoffel -Gemüsegulasch": the English
+// inline translation is followed by the next German course behind one slash.
+const issue32 = splitLanguage('Lauchcremesuppe / leek cream soup Kartoffel -Gemüsegulasch (L) mit Serviettenknödel (A) Schoko Kokospudding (F) / potato vegetable goulasch with dumpling, cololate coconut pudding');
+assert(countBullets(issue32.de) === 3, 'issue32 de 3 courses');
+assert(countBullets(issue32.en) === 3, 'issue32 en 3 courses');
+assert(issue32.de.includes('Lauchcremesuppe'), 'issue32 de soup');
+assert(issue32.de.includes('Kartoffel -Gemüsegulasch'), 'issue32 de goulash stays german');
+assert(issue32.de.includes('Serviettenknödel'), 'issue32 de dumpling');
+assert(!hasEnglishWord(issue32.de), 'issue32 de has no english text');
+assert(issue32.en.includes('leek cream soup'), 'issue32 en soup translation');
+assert(issue32.en.includes('potato vegetable goulasch'), 'issue32 en goulash translation');
+assert(issue32.en.includes('cololate coconut pudding'), 'issue32 en dessert keeps source typo');
+assert(!hasGermanWord(issue32.en), 'issue32 en has no german text');
+
 console.log('✅ All block format tests passed!');
