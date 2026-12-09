@@ -15,21 +15,19 @@
 /* harmony export */   KG: () => (/* binding */ loadMenuCache),
 /* harmony export */   N4: () => (/* binding */ cancelOrder),
 /* harmony export */   P0: () => (/* binding */ showToast),
-/* harmony export */   PQ: () => (/* binding */ toggleFlag),
 /* harmony export */   VL: () => (/* binding */ isCacheFresh),
 /* harmony export */   Y1: () => (/* binding */ renderTagsList),
 /* harmony export */   g8: () => (/* binding */ startPolling),
 /* harmony export */   i_: () => (/* binding */ updateAuthUI),
 /* harmony export */   m9: () => (/* binding */ loadMenuDataFromAPI),
-/* harmony export */   oL: () => (/* binding */ addHighlightTag),
 /* harmony export */   wH: () => (/* binding */ placeOrder)
 /* harmony export */ });
-/* unused harmony exports renderHistory, saveFlags, refreshMenuForDate, pollFlaggedItems, saveHighlightTags, removeHighlightTag, saveMenuCache, updateLastUpdatedTime */
+/* unused harmony exports renderHistory, refreshMenuForDate, pollFlaggedItems, updateLastUpdatedTime */
 /* harmony import */ var _state_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(901);
-/* harmony import */ var _utils_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(801);
+/* harmony import */ var _utils_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(413);
 /* harmony import */ var _constants_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(521);
 /* harmony import */ var _api_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(672);
-/* harmony import */ var _ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(570);
+/* harmony import */ var _menu_session_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(350);
 /* harmony import */ var _i18n_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(646);
 /* harmony import */ var _stats_tracker_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(618);
 
@@ -83,7 +81,7 @@ function updateAuthUI() {
         userIdDisplay.textContent = '';
     }
 
-    (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
+    (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .publish */ .mk)();
 }
 
 async function fetchOrders() {
@@ -109,8 +107,7 @@ async function fetchOrders() {
                 }
             }
             (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setOrderMap */ .di)(newOrderMap);
-            (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
-            (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateNextWeekBadge */ .gJ)();
+            (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .publish */ .mk)({ badge: true });
         }
     } catch (error) {
         console.error('Error fetching orders:', error);
@@ -432,6 +429,58 @@ function renderHistory(orders) {
     });
 }
 
+// Flatten a DRF error body into one readable message, e.g. "date: Invalid date." —
+// field-specific errors (not just `detail`) must reach the toast, otherwise 400s stay opaque.
+function formatApiError(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return 'Bestellung fehlgeschlagen';
+    }
+    const msgs = Object.entries(data).map(([field, value]) => {
+        const text = Array.isArray(value) ? value.join('; ') : String(value);
+        return field === 'detail' || field === 'non_field_errors' ? text : `${field}: ${text}`;
+    });
+    return msgs.join(' | ') || 'Bestellung fehlgeschlagen';
+}
+
+// UTC offset (ms) of `timeZone` at the given instant, via Intl (DST-aware,
+// no library needed — browsers ship current IANA tz data).
+function tzOffsetMs(utcMs, timeZone) {
+    const parts = {};
+    const dtf = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hour12: false,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+    });
+    for (const part of dtf.formatToParts(new Date(utcMs))) {
+        parts[part.type] = part.value;
+    }
+    const asUtc = Date.UTC(
+        parseInt(parts.year, 10),
+        parseInt(parts.month, 10) - 1,
+        parseInt(parts.day, 10),
+        parseInt(parts.hour, 10) % 24,
+        parseInt(parts.minute, 10),
+        parseInt(parts.second, 10)
+    );
+    return asUtc - utcMs;
+}
+
+// Convert a wall-clock time on `dateStr` (YYYY-MM-DD) in the venue's timezone
+// to a UTC ISO string. The API validates the order date against the venue's
+// online-ordering window in local time, so the UTC instant must be derived
+// from the local wall clock — a fixed instant (e.g. T09:00:00Z) drifts one
+// hour at every DST change and lands outside the window.
+function wallClockToUtcIso(dateStr, wallClock, timeZone) {
+    const naive = Date.parse(`${dateStr}T${wallClock}:00Z`);
+    const offset = tzOffsetMs(naive, timeZone);
+    return new Date(naive - offset).toISOString();
+}
+
 async function placeOrder(date, articleId, name, price, description) {
     if (!_state_js__WEBPACK_IMPORTED_MODULE_0__/* .authToken */ .gX) return;
     try {
@@ -469,7 +518,7 @@ async function placeOrder(date, articleId, name, price, description) {
             venue: _constants_js__WEBPACK_IMPORTED_MODULE_2__/* .VENUE_ID */ .eW,
             states: [],
             order_state: 1,
-            date: `${date}T09:00:00.000Z`,
+            date: wallClockToUtcIso(date, '11:00', _constants_js__WEBPACK_IMPORTED_MODULE_2__/* .VENUE_TIME_ZONE */ .B7),
             payment_method: 'payroll',
             customer: {
                 first_name: userData.first_name,
@@ -497,15 +546,21 @@ async function placeOrder(date, articleId, name, price, description) {
             const flagId = `${date}_${articleId}`;
             if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.has(flagId)) {
                 _state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.delete(flagId);
-                saveFlags();
-                (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateAlarmBell */ .Mb)();
+                (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .saveFlags */ .TM)();
+                (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .refreshBell */ .jP)();
             }
 
             await fetchOrders();
             await refreshMenuForDate(date);
         } else {
-            const data = await response.json();
-            showToast(`Fehler: ${data.detail || data.non_field_errors?.[0] || 'Bestellung fehlgeschlagen'}`, 'error');
+            let data = {};
+            try {
+                data = await response.json();
+            } catch (e) {
+                // Non-JSON error body: fall through with empty object
+            }
+            console.error('[Kantine] Order failed', response.status, JSON.stringify(data));
+            showToast(`Fehler (${response.status}): ${formatApiError(data)}`, 'error');
             await refreshMenuForDate(date);
         }
     } catch (error) {
@@ -545,9 +600,6 @@ async function cancelOrder(date, articleId, name) {
     }
 }
 
-function saveFlags() {
-    localStorage.setItem('kantine_flags', JSON.stringify([..._state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY]));
-}
 
 async function refreshFlaggedItems() {
     if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.size === 0) return;
@@ -617,13 +669,12 @@ async function refreshFlaggedItems() {
         }));
 
         if (updated) {
-            saveMenuCache();
+            (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .saveMenuCache */ .xl)();
         }
 
         // Always update the check timestamp and bell status
         localStorage.setItem('kantine_flagged_items_last_checked', new Date().toISOString());
-        (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateAlarmBell */ .Mb)();
-        (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
+        (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .publish */ .mk)({ bell: true });
 
         showToast(`${_state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.size} ${_state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.size === 1 ? (0,_i18n_js__WEBPACK_IMPORTED_MODULE_5__.t)('menuSingular') : (0,_i18n_js__WEBPACK_IMPORTED_MODULE_5__.t)('menuPlural')} ${(0,_i18n_js__WEBPACK_IMPORTED_MODULE_5__.t)('menuChecked')}`, 'info');
     } finally {
@@ -674,9 +725,8 @@ async function refreshMenuForDate(dateStr) {
         }
         
         if (updated) {
-            saveMenuCache();
-            (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
-            (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateNextWeekBadge */ .gJ)();
+            (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .saveMenuCache */ .xl)();
+            (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .publish */ .mk)({ badge: true });
         }
     } catch (e) {
         console.error('Error refreshing menu date', dateStr, e);
@@ -684,29 +734,6 @@ async function refreshMenuForDate(dateStr) {
 }
 
 
-function toggleFlag(date, articleId, name, cutoff) {
-    const id = `${date}_${articleId}`;
-    let flagAdded = false;
-    if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.has(id)) {
-        _state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.delete(id);
-        showToast(`${(0,_i18n_js__WEBPACK_IMPORTED_MODULE_5__.t)('flagRemoved')} ${name}`, 'success');
-    } else {
-        _state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.add(id);
-        flagAdded = true;
-        showToast(`${(0,_i18n_js__WEBPACK_IMPORTED_MODULE_5__.t)('flagActivated')} ${name}`, 'success');
-        if (Notification.permission === 'default') {
-            Notification.requestPermission();
-        }
-    }
-    saveFlags();
-
-    if (flagAdded) {
-        refreshFlaggedItems();
-    } else {
-        (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateAlarmBell */ .Mb)();
-        (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
-    }
-}
 
 function cleanupExpiredFlags() {
     const now = new Date();
@@ -733,7 +760,7 @@ function cleanupExpiredFlags() {
             changed = true;
         }
     }
-    if (changed) saveFlags();
+    if (changed) (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .saveFlags */ .TM)();
 }
 
 function startPolling() {
@@ -813,43 +840,11 @@ async function pollFlaggedItems() {
     }
 
     localStorage.setItem('kantine_flagged_items_last_checked', new Date().toISOString());
-    (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateAlarmBell */ .Mb)();
+    (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .refreshBell */ .jP)();
 }
 
-function saveHighlightTags() {
-    localStorage.setItem('kantine_highlightTags', JSON.stringify(_state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz));
-    (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
-    (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateNextWeekBadge */ .gJ)();
-}
 
-function addHighlightTag(tag) {
-    if (!tag) return false;
-    tag = tag.trim();
-    if (tag.length < 2) {
-        showToast('Tag muss mindestens 2 Zeichen lang sein.', 'error');
-        return false;
-    }
-    if (tag.length > 20) {
-        showToast('Tag darf maximal 20 Zeichen lang sein.', 'error');
-        return false;
-    }
-    // Only allow alphanumeric characters, spaces and common special chars for food
-    if (!/^[a-zA-Z0-9äöüÄÖÜß\s\-\.]+$/.test(tag)) {
-        showToast('Ungültige Zeichen im Tag.', 'error');
-        return false;
-    }
-    if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz.includes(tag)) return false;
-    const newTags = [..._state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz, tag];
-    (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setHighlightTags */ .iw)(newTags);
-    saveHighlightTags();
-    return true;
-}
 
-function removeHighlightTag(tag) {
-    const newTags = _state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz.filter(t => t !== tag);
-    (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setHighlightTags */ .iw)(newTags);
-    saveHighlightTags();
-}
 
 function renderTagsList() {
     const list = document.getElementById('tags-list');
@@ -868,7 +863,7 @@ function renderTagsList() {
         removeBtn.innerHTML = '&times;';
         removeBtn.title = (0,_i18n_js__WEBPACK_IMPORTED_MODULE_5__.t)('removeTagTooltip') || 'Entfernen';
         removeBtn.onclick = () => {
-            removeHighlightTag(tag);
+            (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .removeTag */ .b4)(tag);
             renderTagsList();
         };
         badge.appendChild(removeBtn);
@@ -885,26 +880,18 @@ function checkHighlight(text) {
 const CACHE_KEY = 'kantine_menuCache';
 const CACHE_TS_KEY = 'kantine_menuCacheTs';
 
-function saveMenuCache() {
-    try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify(_state_js__WEBPACK_IMPORTED_MODULE_0__/* .allWeeks */ .p_));
-        localStorage.setItem(CACHE_TS_KEY, new Date().toISOString());
-    } catch (e) {
-        console.warn('Failed to cache menu data:', e);
-    }
-}
 
 function loadMenuCache() {
     try {
         const cached = localStorage.getItem(CACHE_KEY);
         const cachedTs = localStorage.getItem(CACHE_TS_KEY);
         if (cached) {
-            (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setAllWeeks */ .tn)(JSON.parse(cached));
-            (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setCurrentWeekNumber */ .Xt)((0,_utils_js__WEBPACK_IMPORTED_MODULE_1__/* .getISOWeek */ .sn)(new Date()));
-            (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setCurrentYear */ .pK)(new Date().getFullYear());
-            (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
-            (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateNextWeekBadge */ .gJ)();
-            (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateAlarmBell */ .Mb)();
+            (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .loadMenu */ .wE)({
+                allWeeks: JSON.parse(cached),
+                week: (0,_utils_js__WEBPACK_IMPORTED_MODULE_1__/* .getISOWeek */ .sn)(new Date()),
+                year: new Date().getFullYear(),
+                cache: false,
+            });
             if (cachedTs) updateLastUpdatedTime(cachedTs);
 
 
@@ -1092,19 +1079,16 @@ async function loadMenuDataFromAPI() {
         newAllWeeks.forEach(w => {
             if (w.days) w.days.sort((a, b) => a.date.localeCompare(b.date));
         });
-        (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setAllWeeks */ .tn)(newAllWeeks);
-
-        saveMenuCache();
-
-        updateLastUpdatedTime(new Date().toISOString());
-
-        (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setCurrentWeekNumber */ .Xt)((0,_utils_js__WEBPACK_IMPORTED_MODULE_1__/* .getISOWeek */ .sn)(new Date()));
-        (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setCurrentYear */ .pK)(new Date().getFullYear());
-
-        updateAuthUI();
-        (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .renderVisibleWeeks */ .OR)();
-        (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateNextWeekBadge */ .gJ)();
-        (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateAlarmBell */ .Mb)();
+        (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .loadMenu */ .wE)({
+            allWeeks: newAllWeeks,
+            week: (0,_utils_js__WEBPACK_IMPORTED_MODULE_1__/* .getISOWeek */ .sn)(new Date()),
+            year: new Date().getFullYear(),
+            cache: true,
+            after: () => {
+                updateLastUpdatedTime(new Date().toISOString());
+                updateAuthUI();
+            },
+        });
 
         progressMessage.textContent = 'Fertig!';
         setTimeout(() => progressModal.classList.add('hidden'), 500);
@@ -1155,7 +1139,7 @@ function updateLastUpdatedTime(isoTimestamp) {
         lastUpdatedIntervalId = setInterval(() => {
             if (lastUpdatedTimestamp) {
                 updateLastUpdatedTime(lastUpdatedTimestamp);
-                (0,_ui_helpers_js__WEBPACK_IMPORTED_MODULE_4__/* .updateAlarmBell */ .Mb)();
+                (0,_menu_session_js__WEBPACK_IMPORTED_MODULE_4__/* .refreshBell */ .jP)();
             }
         }, 60 * 1000);
     }
@@ -1238,6 +1222,8 @@ function githubHeaders(etag) {
 (__unused_webpack_module, __webpack_exports__, __webpack_require__) {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   B7: () => (/* binding */ VENUE_TIME_ZONE),
+/* harmony export */   Dy: () => (/* binding */ GITHUB_REPO),
 /* harmony export */   Gm: () => (/* binding */ DISH_IMAGE_COMMONS_URL),
 /* harmony export */   HC: () => (/* binding */ BUNDLED_CSS),
 /* harmony export */   IY: () => (/* binding */ RAW_INSTALLER_BASE),
@@ -1247,7 +1233,6 @@ function githubHeaders(etag) {
 /* harmony export */   Rr: () => (/* binding */ DISH_IMAGE_HOVER_MS),
 /* harmony export */   Rx: () => (/* binding */ DISH_IMAGE_CAROUSEL_INTERVAL_MS),
 /* harmony export */   X9: () => (/* binding */ COMMIT_HASH),
-/* harmony export */   Xi: () => (/* binding */ DISH_IMAGE_CSE_ID),
 /* harmony export */   YU: () => (/* binding */ MENU_ID),
 /* harmony export */   Z7: () => (/* binding */ DEV_MODE_PW_HASH),
 /* harmony export */   be: () => (/* binding */ DISH_IMAGE_OPENVERSE_URL),
@@ -1265,7 +1250,7 @@ function githubHeaders(etag) {
 /* harmony export */   w3: () => (/* binding */ DISH_IMAGE_WORKER_URL),
 /* harmony export */   yd: () => (/* binding */ DISH_IMAGE_CACHE_TTL_MS)
 /* harmony export */ });
-/* unused harmony exports GITHUB_REPO, GIST_SALT */
+/* unused harmony export GIST_SALT */
 /**
  * Application-wide constants.
  * All API endpoints, IDs and timing parameters are centralized here
@@ -1287,6 +1272,15 @@ const VENUE_ID = 591;
 
 /** Bessa menu ID for the weekly lunch menu. */
 const MENU_ID = 7;
+
+/**
+ * IANA timezone of the venue. Order `date` fields must be sent as UTC instants
+ * that map back to a valid local wall-clock time here — the Bessa API validates
+ * them against the venue's online-ordering window (local time). Never hardcode
+ * a UTC instant for a local wall clock: it drifts one hour at every DST change
+ * (see placeOrder / wallClockToUtcIso and docs/ARCHITECTURE.md).
+ */
+const VENUE_TIME_ZONE = 'Europe/Vienna';
 
 /** Polling interval for flagged-menu availability checks (5 minutes). */
 const POLL_INTERVAL_MS = 5 * 60 * 1000;
@@ -1344,8 +1338,6 @@ const DISH_IMAGE_WIKIPEDIA_URL = 'https://de.wikipedia.org/api/rest_v1/page/summ
 const DISH_IMAGE_COMMONS_URL = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=480&gsrsearch={q}';
 /** Own Cloudflare Worker (server-side chefkoch recipe-photo scrape, see cloudflare-worker/) — empty string disables the stage. */
 const DISH_IMAGE_WORKER_URL = '{{DISH_IMAGE_WORKER_URL}}';
-/** Google Programmable Search engine ID (cx) — embeds real Google image results in the popover; empty string disables the mode. */
-const DISH_IMAGE_CSE_ID = '{{DISH_IMAGE_CSE_ID}}';
 const DISH_IMAGE_OPENVERSE_URL = 'https://api.openverse.org/v1/images/?q={q}&page_size=5';
 const DISH_IMAGE_GOOGLE_TAB_URL = 'https://www.google.com/search?q={q}&udm=2';
 
@@ -1439,6 +1431,8 @@ const TRANSLATIONS = {
         cancelOneOrder: 'Eine Bestellung stornieren',
         flagActivate: 'Benachrichtigen wenn verfügbar',
         flagDeactivate: 'Benachrichtigung deaktivieren',
+        reportSplit: 'Split melden',
+        reportSplitTooltip: 'Fehlerhaften DE/EN-Split auf GitHub melden (GitHub-Login erforderlich)',
 
         // Alarm bell
         alarmTooltipNone: 'Keine beobachteten Menüs',
@@ -1448,6 +1442,8 @@ const TRANSLATIONS = {
         versionsTitle: '📦 Versionen',
         currentVersion: 'Aktuell',
         devModeLabel: 'Dev-Mode (alle Tags anzeigen)',
+        releaseBadge: 'Release',
+        releaseBadgeTooltip: 'Offizielles GitHub Release (kein reiner Dev-Tag)',
         loadingVersions: 'Lade Versionen...',
         noVersions: 'Keine Versionen gefunden.',
         installed: '✓ Installiert',
@@ -1524,6 +1520,8 @@ const TRANSLATIONS = {
         dishImageSourceWikipedia: 'Quelle: Wikipedia',
         dishImageSourceCommons: 'Quelle: Wikimedia Commons',
         dishImageSourceChefkoch: 'Quelle: Chefkoch',
+        dishImageSourceKochbar: 'Quelle: Kochbar',
+        dishImageSourceEatsmarter: 'Quelle: Eatsmarter',
         dishImageSourceGoogle: 'Quelle: Google Bildersuche',
         dishImageSourceOpenverse: 'Quelle: Openverse',
         dishImagePrev: 'Vorheriges Bild',
@@ -1595,6 +1593,8 @@ const TRANSLATIONS = {
         cancelOneOrder: 'Cancel one order',
         flagActivate: 'Notify when available',
         flagDeactivate: 'Deactivate notification',
+        reportSplit: 'Report split',
+        reportSplitTooltip: 'Report a wrong DE/EN split on GitHub (GitHub login required)',
 
         // Alarm bell
         alarmTooltipNone: 'No flagged menus',
@@ -1604,6 +1604,8 @@ const TRANSLATIONS = {
         versionsTitle: '📦 Versions',
         currentVersion: 'Current',
         devModeLabel: 'Dev mode (show all tags)',
+        releaseBadge: 'Release',
+        releaseBadgeTooltip: 'Official GitHub release (not a dev-only tag)',
         loadingVersions: 'Loading versions...',
         noVersions: 'No versions found.',
         installed: '✓ Installed',
@@ -1680,6 +1682,8 @@ const TRANSLATIONS = {
         dishImageSourceWikipedia: 'Source: Wikipedia',
         dishImageSourceCommons: 'Source: Wikimedia Commons',
         dishImageSourceChefkoch: 'Source: Chefkoch',
+        dishImageSourceKochbar: 'Source: Kochbar',
+        dishImageSourceEatsmarter: 'Source: Eatsmarter',
         dishImageSourceGoogle: 'Source: Google Images',
         dishImageSourceOpenverse: 'Source: Openverse',
         dishImagePrev: 'Previous image',
@@ -1714,13 +1718,778 @@ function getUILang() {
 
 /***/ },
 
-/***/ 152
+/***/ 220
 (__unused_webpack_module, __webpack_exports__, __webpack_require__) {
 
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   C: () => (/* binding */ createLangModel)
-/* harmony export */ });
-/* harmony import */ var _loanwords_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(830);
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  L: () => (/* binding */ charAffinities),
+  d: () => (/* binding */ splitLanguage)
+});
+
+;// ./src/lang/loanwords.js
+// Cross-lingual food loanwords that appear (often capitalized) in BOTH German and
+// English menu descriptions and may score "German-ish" on the trigram model.
+//
+// Used for two purposes:
+//  1. dishes.js  — avoid mistaking a loanword inside an English dish name for the
+//                  start of the next German dish (small tie-breaker penalty).
+//  2. score.js   — exempt these from the asymmetric "German-word-inside-English"
+//                  purity penalty, so a legit English dish name isn't punished.
+const LOANWORDS = new Set([
+    'gnocchi', 'risotto', 'tiramisu', 'ravioli', 'lasagne', 'lasagna', 'pasta', 'penne',
+    'spaghetti', 'pesto', 'ratatouille', 'stifado', 'gulasch', 'goulash', 'couscous',
+    'bulgur', 'falafel', 'hummus', 'masala', 'chana', 'ravaya', 'yakitori', 'donut',
+    'muffin', 'parmesan', 'mozzarella', 'feta', 'focaccia', 'baguette', 'panini',
+    'gyros', 'baklava', 'wrap', 'bowl', 'dip', 'wok', 'sushi', 'curry', 'chili',
+    'con', 'sin', 'carne', 'nachos', 'tacos', 'burrito', 'kebab', 'doner', 'quiche', 'wedges', 'polenta',
+    'ciabatta', 'bruschetta', 'antipasti', 'olive', 'olives', 'oliven', 'carpaccio', 'bolognese', 'pomodoro',
+    'tagliatelle', 'carbonara', 'arrabiata', 'arabiata', 'arrabbiata',
+    'fusilli', 'farfalle', 'tortellini', 'tortelloni', 'macaroni', 'linguine',
+    'fettuccine', 'rigatoni', 'orecchiette', 'pappardelle', 'cannelloni',
+    'conchiglie', 'bucatini', 'jambalaya',
+    'schnitzel', 'schöberl', 'backerbsen', 'strudel', 'spätzle', 'spaetzle',
+    'pizza', 'zucchini', 'minestrone', 'cheddar', 'tofu', 'croutons', 'quinoa',
+    'harissa', 'prosciutto', 'steak', 'burger'
+]);
+
+function isLoanword(token) {
+    if (!token) return false;
+    const w = String(token).toLowerCase().replace(/[^a-zäöüß]/g, '');
+    if (w.length === 0) return false;
+    if (LOANWORDS.has(w)) return true;
+    // German compounds ending in a cross-lingual food word ("Linsenlasagne",
+    // "Spinatlasagne", "Himbeerstrudel") inherit its ambiguity — a trigram
+    // model misreads them as English and findDishBoundary would cut the dish
+    // name off its own side. Suffix must be a full loanword (>= 4 chars).
+    for (const loan of LOANWORDS) {
+        if (loan.length >= 4 && w.length > loan.length && w.endsWith(loan)) return true;
+    }
+    return false;
+}
+
+;// ./src/lang/internals.js
+// @ts-check
+/**
+ * internals.js — shared internal seams between segmenter.js and blockFormat.js.
+ *
+ * These helpers belong to the DE/EN pipeline implementation; they are NOT part
+ * of the public interface (that is splitLanguage + charAffinities in
+ * segmenter.js). Both implementation files import from here, which keeps the
+ * dependency acyclic: segmenter.js -> blockFormat.js -> internals.js.
+ */
+
+
+
+const GERMAN_FUNCTION_WORDS = new Set([
+    'mit', 'und', 'auf', 'von', 'vom', 'nach', 'zu', 'aus',
+    'bei', 'für', 'über', 'unter', 'der', 'die', 'das', 'des', 'dem', 'den',
+]);
+
+function splitTopLevel(text) {
+    if (!text || typeof text !== 'string') return [];
+
+    const phrases = [];
+    let current = '';
+    let parenDepth = 0;
+
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '(' || ch === '[' || ch === '{') {
+            parenDepth++;
+            current += ch;
+        } else if (ch === ')' || ch === ']' || ch === '}') {
+            parenDepth--;
+            current += ch;
+        } else if (parenDepth === 0 && (ch === ',' || ch === '/')) {
+            const trimmed = current.trim();
+            if (trimmed) phrases.push(trimmed);
+            current = '';
+        } else {
+            current += ch;
+        }
+    }
+
+    const trimmed = current.trim();
+    if (trimmed) phrases.push(trimmed);
+    return phrases;
+}
+
+
+function resolveBoundary(fragment, langModel) {
+    const MIN_BOUNDARY_CONFIDENCE = 1.5;
+    const MIN_LEFT_ENGLISH = 1.0;
+    
+    // Handle empty fragment
+    if (!fragment || fragment.trim() === '') {
+        return { enPart: '', deCut: '' };
+    }
+
+    const words = fragment.trim().split(/\s+/);
+    
+    if (words.length < 2) {
+        return { enPart: fragment, deCut: '' };
+    }
+
+    let bestK = -1;
+    let maxScore = -9999;
+
+    for (let k = 1; k < words.length; k++) {
+        const leftWords = words.slice(0, k);
+        const rightWords = words.slice(k);
+
+        const leftText = leftWords.join(' ');
+        const rightText = rightWords.join(' ');
+
+        const leftScore = langModel.scoreLang(leftText);
+        const rightScore = langModel.scoreLang(rightText);
+
+        const leftLooksEnglish = leftScore < -MIN_LEFT_ENGLISH;
+        const rightLooksGerman = rightScore > 0;
+
+        const boundaryScore = (-leftScore) + rightScore;
+
+        if (leftLooksEnglish && rightLooksGerman && boundaryScore > maxScore) {
+            maxScore = boundaryScore;
+            bestK = k;
+        }
+    }
+
+    if (bestK !== -1 && maxScore > MIN_BOUNDARY_CONFIDENCE) {
+        return {
+            enPart: words.slice(0, bestK).join(' '),
+            deCut: words.slice(bestK).join(' ')
+        };
+    }
+
+    return { enPart: fragment, deCut: '' };
+}
+
+/* ── score: rate the split, assign confidence label ────────────────── */
+const WEIGHT_ANCHOR = 0.35;
+const WEIGHT_PURITY = 0.30;
+const WEIGHT_COURSE = 0.20;
+const WEIGHT_COVERAGE = 0.15;
+
+const THRESHOLD_HIGH = 0.80;
+const THRESHOLD_MEDIUM = 0.55;
+
+function tokenize(text) {
+  return (text || '').toLowerCase().match(/[a-zäöüß]{2,}/g) || [];
+}
+
+function countGermanIntrusionsInEnglish(enClean) {
+  const tokens = enClean.split(/\s+/);
+  let count = 0;
+  for (let i = 1; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!/^[A-ZÄÖÜ]/.test(tok)) continue;
+    const word = tok.toLowerCase().replace(/[^a-zäöüß]/g, '');
+    if (word.length < 3 || isLoanword(tok)) continue;
+    count++;
+  }
+  return count;
+}
+
+function scoreSplit({ courses, notes, raw, langModel }) {
+  // anchor score
+  const anchoredCount = courses.filter(c => c.anchored).length;
+  const anchor = anchoredCount / Math.max(courses.length, 1);
+
+  // purity score
+  let puritySum = 0;
+  let purityCount = 0;
+  for (const course of courses) {
+    if (!course.mono) {
+      const deClean = (course.de || '').replace(/\([^)]*\)/g, '').trim();
+      const enClean = (course.en || '').replace(/\([^)]*\)/g, '').trim();
+      
+      const deScoreLang = langModel.scoreLang(deClean);
+      const enScoreLang = langModel.scoreLang(enClean);
+      
+      const de_purity = Math.max(0, deScoreLang) / (Math.abs(deScoreLang) + 1);
+      let en_purity = Math.max(0, -enScoreLang) / (Math.abs(enScoreLang) + 1);
+      if (countGermanIntrusionsInEnglish(enClean) > 0) {
+        en_purity = Math.min(en_purity, 0.2);
+      }
+
+      puritySum += de_purity + en_purity;
+      purityCount += 2;
+    }
+  }
+  const purity = purityCount > 0 ? puritySum / purityCount : 1.0;
+
+  // course score
+  const baseCourseScore = (courses.length === 1 || courses.length === 3) ? 1.0 : 0.0;
+  let penalties = 0;
+  for (const course of courses) {
+    if (!course.mono) {
+      if (!course.de || course.de.length === 0 || !course.en || course.en.length === 0) {
+        penalties += 0.3;
+      }
+    }
+  }
+  const courseScore = Math.max(0, baseCourseScore - penalties);
+
+  // coverage score
+  const rawTokens = tokenize(raw);
+  const splitText = courses.map(c => (c.de || '') + ' ' + (c.en || '')).join(' ') + ' ' + (notes || []).join(' ');
+  const splitTokenSet = new Set(tokenize(splitText));
+  const covered = rawTokens.filter(t => splitTokenSet.has(t)).length;
+  const coverage = covered / Math.max(rawTokens.length, 1);
+
+  // composite confidence
+  const confidence = Math.max(0, Math.min(1,
+    anchor * WEIGHT_ANCHOR +
+    purity * WEIGHT_PURITY +
+    courseScore * WEIGHT_COURSE +
+    coverage * WEIGHT_COVERAGE
+  ));
+
+  const corrupted = courses.some(c => (hasSeparatorSlash(c.en) || hasSeparatorSlash(c.de)) && !c.internalSlash);
+  const suspiciousCourseCount = courses.length === 2;
+
+  let label = 'low';
+  if (!corrupted && !suspiciousCourseCount && confidence >= THRESHOLD_HIGH) {
+    label = 'high';
+  } else if (!corrupted && confidence >= THRESHOLD_MEDIUM) {
+    label = 'medium';
+  }
+
+  let finalConfidence = confidence;
+  if (corrupted) {
+    finalConfidence = Math.min(finalConfidence, THRESHOLD_MEDIUM - 0.05);
+  } else if (suspiciousCourseCount) {
+    finalConfidence = Math.min(finalConfidence, THRESHOLD_HIGH - 0.01);
+  }
+
+  return {
+    confidence: finalConfidence,
+    subScores: {
+      anchor,
+      purity,
+      course: courseScore,
+      coverage
+    },
+    label
+  };
+}
+
+
+function hasSeparatorSlash(text) {
+    return (text || '').replace(/\([^)]*\)/g, '').indexOf('/') !== -1;
+}
+
+// The graceful tier: the translation block could not be distributed across the
+// German courses (blockFormat.js). It is a fixed low-confidence outcome. The
+// values live here, next to scoreSplit, so the confidence/label policy is in
+// one place instead of hardcoded at the call site.
+const GRACEFUL_TIER = Object.freeze({
+    label: 'medium',
+    confidence: 0.6,
+    subScores: Object.freeze({ anchor: 1, purity: 0.5, course: 0.6, coverage: 0.9 }),
+});
+
+/**
+ * Build the result for a split whose English block could not be distributed.
+ * Same shape as scoreSplit's buildResult; `courses` is null (no per-course
+ * split was resolved).
+ */
+function unresolvedSplit({ de, en, raw, courses = null }) {
+    return {
+        courses,
+        de,
+        en,
+        raw,
+        label: GRACEFUL_TIER.label,
+        confidence: GRACEFUL_TIER.confidence,
+        subScores: { ...GRACEFUL_TIER.subScores },
+    };
+}
+
+;// ./src/lang/blockFormat.js
+// @ts-check
+
+
+
+// Bessa changed the menu layout in 2026-04: descriptions no longer interleave
+// "DE1 / EN1 DE2 / EN2" pairs. Instead one German block carries the allergen
+// anchors and the English translation block follows as a whole:
+//
+//   "Rindsuppe m. Kaspressknödel (LMCGA) Zanderfilet ... (DAG) Obstgarten (G)
+//    Beef soup with cheese dumplings (LMCGA) Pike-perch fillet ... (DAG) curd cream"
+//
+// The English block is separated by mirrored allergen codes, by commas, or by
+// nothing at all ("... small portion of ..."). Source rows also mix shapes:
+// a course can be translated inline ("DE1 (A) EN1 DE2 (B) ..."), and a stray
+// slash can separate an inline translation from the next German course
+// ("DE1 (A) EN1 / DE2 (B) ..."). Those mixed segments are split at their
+// language boundary instead of being classified as a whole.
+//
+// The classic slash format ("DE1 / EN1 DE2 / EN2") must keep going through
+// the regular pipeline — a German-left/English-right slash inside a segment
+// is the marker for it and makes this module bail out.
+
+const ALLERGEN_RE = /\(\s*([A-Z]{1,10}(?:\s*,\s*[A-Z]{1,10})*)\s*\)/g;
+const BLOCK_CUES = /\b(Gebäck|Gemüse|Kartoffel|Salat|Suppe|Menü|Käse|Obstgarten)\b/;
+const ADDENDUM_RE = /^(m\.|mit|und)\s/i;
+const SMALL_PORTION_DE_RE = /kleine?n?\s*Portion/i;
+const SMALL_PORTION_EN_RE = /\bsmall portion\b/i;
+
+function isGermanish(segment, langModel) {
+    if (!segment) return false;
+    if (/[äöüßÄÖÜ]/.test(segment)) return true;
+    const words = segment.toLowerCase().match(/[a-zäöüß]+/g) || [];
+    if (words.some(w => GERMAN_FUNCTION_WORDS.has(w))) return true;
+    if (BLOCK_CUES.test(segment)) return true;
+    return langModel.scoreLang(segment) > 1;
+}
+
+function isEnglishish(segment, langModel) {
+    if (!segment || /[äöüßÄÖÜ]/.test(segment)) return false;
+    return langModel.scoreLang(segment) < -2;
+}
+
+// 'unknown' covers loanword-only dish names ("Donut", "Sushi"): too little
+// signal for the language model, but structurally part of the German block.
+function classifySegment(segment, langModel) {
+    if (isGermanish(segment, langModel)) return 'de';
+    if (isEnglishish(segment, langModel)) return 'en';
+    return 'unknown';
+}
+
+// Splits at top-level separators, ignoring separators inside parentheses.
+function splitTopLevelBy(text, chars) {
+    const parts = [];
+    let current = '';
+    let depth = 0;
+    for (const ch of text) {
+        if (ch === '(') { depth++; current += ch; }
+        else if (ch === ')') { depth--; current += ch; }
+        else if (depth === 0 && chars.includes(ch)) {
+            const trimmed = current.trim();
+            if (trimmed) parts.push(trimmed);
+            current = '';
+        } else current += ch;
+    }
+    const trimmed = current.trim();
+    if (trimmed) parts.push(trimmed);
+    return parts;
+}
+
+function collectAnchors(text) {
+    const anchors = [];
+    ALLERGEN_RE.lastIndex = 0;
+    let match;
+    while ((match = ALLERGEN_RE.exec(text)) !== null) {
+        anchors.push({ code: match[1].replace(/\s/g, ''), start: match.index, end: match.index + match[0].length });
+    }
+    return anchors;
+}
+
+function collectSegments(text) {
+    const segments = [];
+    let cursor = 0;
+    for (const anchor of collectAnchors(text)) {
+        const segment = text.slice(cursor, anchor.start).trim();
+        if (segment) segments.push({ text: segment, code: anchor.code, start: cursor });
+        cursor = anchor.end;
+    }
+    const tail = text.slice(cursor).trim();
+    if (tail) segments.push({ text: tail, code: '', start: cursor });
+    return segments;
+}
+
+// Fragments like "m. Schnittlauchdip" or "mit Sauerrahm, Gebäck" continue the
+// dish before them — the source anchors them separately, the translation does not.
+function mergeAddenda(courses) {
+    const merged = [];
+    for (const course of courses) {
+        if (merged.length > 0 && ADDENDUM_RE.test(course.text)) {
+            const previous = merged[merged.length - 1];
+            // The addendum carries its own anchor ("mit Spiralen (AC)"). The
+            // code of the dish it continues stays with that dish in the text,
+            // otherwise it is lost when the addendum's code takes over.
+            if (previous.code && course.code && previous.code !== course.code) {
+                previous.text += ` (${previous.code})`;
+            }
+            previous.text += ' ' + course.text;
+            previous.code = course.code;
+            if (course.enInline) previous.enInline = (previous.enInline ? previous.enInline + ' ' : '') + course.enInline;
+        } else {
+            merged.push({ ...course });
+        }
+    }
+    return merged;
+}
+
+function withCode(text, code) {
+    return code ? `${text} (${code})` : text;
+}
+
+// Boundary splits cut on word joins, so a phrase can keep a trailing comma
+// ("herb sour cream,"). Trim it before the fragment becomes output text.
+function stripTrailingPunctuation(text) {
+    return text.replace(/[\s,]+$/, '');
+}
+
+function bulletList(parts) {
+    return parts.length > 0 ? '• ' + parts.join('\n• ') : '';
+}
+
+function normalizeKey(text) {
+    return String(text || '')
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/[^a-z0-9äöüß ]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+// A product name that ends the German block ("Balisto") shows up verbatim at
+// the end of the English block, and the dish before it may contain commas
+// ("couscous with cranberries, pistachios and ..."). Aligning on that name
+// recovers the split when a plain comma split would cut the dish apart.
+function alignByCourseText(englishBlock, targets) {
+    if (targets.length !== 2) return null;
+    const key = normalizeKey(targets[1].text);
+    if (!key) return null;
+    const index = englishBlock.toLowerCase().lastIndexOf(key);
+    if (index <= 0) return null;
+    const prefix = englishBlock.slice(0, index).replace(/[\s,]+$/, '').trim();
+    const suffix = englishBlock.slice(index).trim();
+    if (!prefix || !suffix) return null;
+    return [prefix, suffix];
+}
+
+function distributeEnglish(englishBlock, targets, smallPortionCourseIndex) {
+    const count = targets.length;
+    const anchors = collectAnchors(englishBlock);
+    if (anchors.length > 0) {
+        const parts = [];
+        let cursor = 0;
+        for (const anchor of anchors) {
+            parts.push(englishBlock.slice(cursor, anchor.start).trim());
+            cursor = anchor.end;
+        }
+        const tail = englishBlock.slice(cursor).trim();
+        if (tail) parts.push(tail);
+        if (parts.length === count && parts.every(Boolean)) return { parts, trivial: false };
+    }
+
+    // A slash-separated English block holds one course per part.
+    const slashParts = splitTopLevelBy(englishBlock, '/');
+    if (slashParts.length === count) return { parts: slashParts, trivial: count === 1 };
+
+    const phrases = splitTopLevel(englishBlock);
+    if (phrases.length === count) return { parts: phrases, trivial: false };
+
+    const aligned = alignByCourseText(englishBlock, targets);
+    if (aligned) return { parts: aligned, trivial: false };
+
+    const enIndex = englishBlock.search(SMALL_PORTION_EN_RE);
+    if (count === 2 && enIndex > 0 && smallPortionCourseIndex > 0) {
+        return { parts: [englishBlock.slice(0, enIndex).trim(), englishBlock.slice(enIndex).trim()], trivial: false };
+    }
+
+    return null;
+}
+
+// Inline translations show up in the trailing block again in malformed source
+// rows — drop the inline bullet in that case instead of printing it twice.
+function dropDuplicates(inlinePieces, englishBlock) {
+    const blockKey = englishBlock.toLowerCase().replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ');
+    return inlinePieces.filter(piece => {
+        const key = piece.toLowerCase().replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+        return !key || !blockKey.includes(key);
+    });
+}
+
+function buildResult(scored, normalizedText, langModel) {
+    const result = scoreSplit({ courses: scored, notes: [], raw: normalizedText, langModel });
+    return {
+        courses: scored,
+        de: bulletList(scored.map(c => c.de)),
+        en: bulletList(scored.map(c => c.en)),
+        raw: '• ' + normalizedText,
+        label: result.label,
+        confidence: result.confidence,
+        subScores: result.subScores
+    };
+}
+
+function attachInline(courses, text, index) {
+    const target = index === undefined ? courses.length - 1 : index;
+    const course = courses[target];
+    if (!course) return;
+    course.enInline = course.enInline ? course.enInline + ' ' + text : text;
+}
+
+// True when any part of the segment reads German (an English-only segment
+// before it is an inline translation, not the trailing block).
+function containsGerman(segment, langModel) {
+    for (const part of splitTopLevelBy(segment.text, '/')) {
+        const phrases = splitTopLevelBy(part, ',');
+        if (phrases.some(p => classifySegment(p, langModel) !== 'en')) return true;
+    }
+    return false;
+}
+
+// A mixed segment ("vegetable cream soup Spinatlasagne") hides an inline
+// translation at its language boundary: the English prefix translates the
+// previous course, the German remainder opens the next one. resolveBoundary()
+// needs the German tail to score German on its own — a bare dish name
+// ("Spinatlasagne") often does not — so the caller can pass the following
+// segment's text as scoring context for the relaxed pass. The relaxed pass
+// never splits from a single-word English prefix and rejects remainders that
+// read English on their own, so a pure English segment followed by a German
+// one ("beef soup" + "mit Tomatensauce ...") stays untouched.
+function resolveInlineBoundary(text, langModel, contextText) {
+    // A remainder starting with a parenthesis is ingredient detail that
+    // belongs to the dish before the boundary, not the next course.
+    const strict = resolveBoundary(text, langModel);
+    if (strict.deCut && strict.enPart && strict.enPart !== text && !/^\(/.test(strict.deCut)) return strict;
+
+    if (!contextText || !isGermanish(contextText, langModel)) return null;
+    if (isEnglishish(text, langModel) && !mixedWithNeutralTail(text, langModel)) return null;
+
+    const words = text.trim().split(/\s+/);
+    let bestK = -1;
+    let maxScore = -Infinity;
+    for (let k = 2; k < words.length; k++) {
+        const leftText = words.slice(0, k).join(' ');
+        const rightText = words.slice(k).join(' ');
+        const leftScore = langModel.scoreLang(leftText);
+        const rightScore = langModel.scoreLang(rightText);
+        const contextScore = langModel.scoreLang(rightText + ' ' + contextText);
+        if (leftScore < -1 && rightScore > -2 && contextScore > 0 && !/^\(/.test(rightText)) {
+            const boundaryScore = -leftScore + contextScore;
+            if (boundaryScore > maxScore) { maxScore = boundaryScore; bestK = k; }
+        }
+    }
+    if (bestK !== -1) {
+        return { enPart: words.slice(0, bestK).join(' '), deCut: words.slice(bestK).join(' ') };
+    }
+    return null;
+}
+
+// True when the segment ends in a word that is neither clearly English nor
+// clearly German ("Spinatlasagne") — the signature of a mixed segment whose
+// language model scores alone are too weak for a strict boundary.
+function mixedWithNeutralTail(text, langModel) {
+    const words = text.trim().split(/\s+/);
+    if (words.length < 2) return false;
+    return langModel.scoreLang(words[words.length - 1]) >= -2;
+}
+
+// A German segment can hold two dishes behind one allergen anchor
+// ("Zucchini Zitronencremesuppe, Süsskartkoffel Brokkolicurry (AFN)"): the
+// translation block then has one part more than there are anchored segments.
+// Last-resort variant: every comma phrase of a course becomes its own course,
+// and the allergen code stays with the phrase it follows in the source. Only
+// read over a purely English translation block: a German word glued to it
+// ("Melone, vegetable soup ... / ... / melon") makes the part count unreliable,
+// and the comma then lists ingredients ("Salat mit Hühnerfleisch, Croutons").
+function splitCommaCourses(merged, englishBlock, langModel) {
+    if (merged.some(c => c.enInline)) return null;
+    if (!splitTopLevel(englishBlock).every(p => classifySegment(p, langModel) !== 'de')) return null;
+    const split = [];
+    for (const course of merged) {
+        const phrases = splitTopLevelBy(course.text, ',');
+        phrases.forEach((text, i) => {
+            // A code folded into the text by mergeAddenda() stays with its phrase.
+            const folded = text.match(/\(([A-Z]{1,10}(?:,\s*[A-Z]{1,10})*)\)/);
+            const isLast = i === phrases.length - 1;
+            split.push({ text, code: isLast ? course.code : (folded ? folded[1] : ''), enInline: '' });
+        });
+    }
+    return split.length > merged.length ? split : null;
+}
+
+// Reads the German-block/English-block menu shape. Returns null when the text
+// is not that shape (slash format, single course, no readable structure) so the
+// caller can fall back to the regular pipeline.
+function splitBlockFormat(normalizedText, langModel) {
+    if (!normalizedText) return null;
+
+    const segments = collectSegments(normalizedText);
+    if (segments.length < 2) return null;
+
+    const courses = [];
+    let englishBlock = '';
+
+    for (let i = 0; i < segments.length; i++) {
+        const segment = segments[i];
+        const text = segment.text.replace(/^\s*\/\s*/, '');
+
+        const slashParts = splitTopLevelBy(text, '/');
+        if (slashParts.length === 2) {
+            const [left, right] = slashParts;
+            const leftKind = classifySegment(left, langModel);
+            const rightKind = classifySegment(right, langModel);
+            if (leftKind === 'de' && rightKind === 'en') return null;
+            if (leftKind === 'en' && rightKind === 'de' && courses.length) {
+                attachInline(courses, left);
+                // The right side can itself be mixed ("EN-tail DE-next"): its
+                // English prefix translates the new German course, the rest
+                // ("Kartoffel -Gemüsegulasch") opens that course.
+                const boundary = resolveBoundary(right, langModel);
+                if (boundary.deCut && boundary.enPart && boundary.enPart !== right) {
+                    courses.push({ text: boundary.deCut, code: segment.code, enInline: stripTrailingPunctuation(boundary.enPart) });
+                } else {
+                    courses.push({ text: right, code: segment.code, enInline: '' });
+                }
+                continue;
+            }
+            // "DE1 / EN1 DE2 (code)": the left course's inline translation is
+            // followed on the right side by the next German course — the whole
+            // right half is not English, so this is not the classic slash format.
+            if (leftKind !== 'en') {
+                const boundary = resolveBoundary(right, langModel);
+                if (boundary.deCut && boundary.enPart && boundary.enPart !== right) {
+                    courses.push({ text: left, code: '', enInline: stripTrailingPunctuation(boundary.enPart) });
+                    courses.push({ text: boundary.deCut, code: segment.code, enInline: '' });
+                    continue;
+                }
+            }
+            return null;
+        }
+
+        const phrases = splitTopLevelBy(text, ',');
+        const kinds = phrases.map(p => classifySegment(p, langModel));
+        const enIndexes = kinds.map((k, j) => (k === 'en' ? j : -1)).filter(j => j >= 0);
+        // The last segment can only be the trailing translation block, never an
+        // inline translation of the previous course.
+        const isLastSegment = i === segments.length - 1;
+
+        if (enIndexes.length === 1 && !isLastSegment) {
+            const k = enIndexes[0];
+            const before = phrases.slice(0, k).join(', ');
+            const after = phrases.slice(k + 1).join(', ');
+            const afterIsEnglish = after && classifySegment(after, langModel) === 'en';
+
+            if (k === 0 && after && !afterIsEnglish && courses.length) {
+                attachInline(courses, phrases[0]);
+                courses.push({ text: after, code: segment.code, enInline: '' });
+                continue;
+            }
+            if (k > 0 && before && !afterIsEnglish) {
+                courses.push({ text: before, code: '', enInline: phrases[k] });
+                if (after) courses.push({ text: after, code: segment.code, enInline: '' });
+                continue;
+            }
+        }
+
+        const kind = classifySegment(text, langModel);
+        if (kind === 'en' && isLastSegment) {
+            englishBlock = text;
+            break;
+        }
+        if (kind === 'en' && courses.length) {
+            // An English-looking segment before the trailing block is the
+            // translation of the course whose allergen code it repeats (the
+            // source repeats that code in the translation); otherwise it is a
+            // German-side product name ("Balisto") and stays a German course.
+            const matchIndex = courses.findIndex(c => c.code && c.code === segment.code);
+            if (matchIndex >= 0) {
+                attachInline(courses, text, matchIndex);
+                continue;
+            }
+            const germanLater = segments.slice(i + 1).some(s => containsGerman(s, langModel));
+            if (germanLater) {
+                // A mixed segment carries an inline translation at its language
+                // boundary; split it before falling back to the whole-segment
+                // inline attach.
+                const nextText = segments[i + 1] ? segments[i + 1].text : '';
+                const boundary = resolveInlineBoundary(text, langModel, nextText);
+                if (boundary && boundary.deCut && boundary.enPart) {
+                    attachInline(courses, stripTrailingPunctuation(boundary.enPart));
+                    courses.push({ text: boundary.deCut, code: segment.code, enInline: '' });
+                    continue;
+                }
+                if (!segment.code) {
+                    attachInline(courses, text);
+                    continue;
+                }
+            }
+        }
+
+        courses.push({ text, code: segment.code, enInline: '' });
+    }
+
+    const merged = mergeAddenda(courses);
+    const commaSplit = englishBlock ? splitCommaCourses(merged, englishBlock, langModel) : null;
+    if (merged.length < 2 && !commaSplit) return null;
+
+    if (!englishBlock) {
+        if (!merged.some(c => c.enInline)) return null;
+        const scored = merged.map(course => ({
+            de: withCode(course.text, course.code),
+            en: withCode(course.enInline || course.text, course.code),
+            allergen: course.code,
+            mono: !course.enInline,
+            anchored: !!course.code
+        }));
+        return buildResult(scored, normalizedText, langModel);
+    }
+
+    // Merging addenda is usually right ("m. Schnittlauchdip"), but it must not
+    // swallow a real course ("mit Tomatensauce, Beeren Nusskuchen"). The
+    // translation block arbitrates: prefer the variant whose distribution
+    // matches the English fragments structurally; a trivial distribution
+    // (one target swallowing the whole block) only wins when no variant can
+    // distribute the block properly.
+    // A single merged course has no structure to distribute over; only the
+    // comma variant can read it, otherwise the regular pipeline takes over.
+    const variants = merged.length >= 2 ? [merged] : [];
+    if (merged.length >= 2 && merged.length !== courses.length) variants.push(courses.map(c => ({ ...c })));
+    if (commaSplit) variants.push(commaSplit);
+
+    let chosen = null;
+    for (const variant of variants) {
+        const hasInline = variant.some(c => c.enInline);
+        const targets = hasInline ? variant.filter(c => !c.enInline) : variant;
+        if (targets.length === 0) continue;
+        const portionIndex = variant.findIndex(c => SMALL_PORTION_DE_RE.test(c.text));
+        const distributed = distributeEnglish(englishBlock, targets, portionIndex);
+        if (!distributed) continue;
+        if (!chosen || (chosen.trivial && !distributed.trivial)) {
+            targets.forEach((course, i) => { course.en = distributed.parts[i]; });
+            chosen = { variant, trivial: distributed.trivial };
+        }
+        if (!chosen.trivial) break;
+    }
+    if (chosen) {
+        const scored = chosen.variant.map(course => {
+            const english = course.en || course.enInline;
+            return {
+                de: withCode(course.text, course.code),
+                en: withCode(english || course.text, course.code),
+                allergen: course.code,
+                mono: !english,
+                anchored: !!course.code
+            };
+        });
+        return buildResult(scored, normalizedText, langModel);
+    }
+
+    if (merged.length < 2) return null;
+
+    // Graceful tier: German side stays per course, every English piece stays in order.
+    const inlinePieces = dropDuplicates(
+        merged.filter(c => c.enInline).map(c => withCode(c.enInline, c.code)),
+        englishBlock
+    );
+    const pieces = [...inlinePieces, englishBlock.replace(/\s+/g, ' ').trim()];
+    return unresolvedSplit({
+        de: bulletList(merged.map(c => withCode(c.text, c.code))),
+        en: bulletList(pieces),
+        raw: '• ' + normalizedText,
+    });
+}
+
+;// ./src/lang/langModel.js
 
 
 function createLangModel(seed) {
@@ -1753,7 +2522,7 @@ function createLangModel(seed) {
         // should not bias the DE/EN evidence either way. Same applies to global
         // text rules (umlauts, digraphs) — "schnitzel" must not trigger the
         // "sch"+"tz" DE digitraph bonus.
-        const alphaWords = (lowerText.match(/[a-zäöüß]+/g) || []).filter(w => !(0,_loanwords_js__WEBPACK_IMPORTED_MODULE_0__/* .isLoanword */ .n)(w));
+        const alphaWords = (lowerText.match(/[a-zäöüß]+/g) || []).filter(w => !isLoanword(w));
         const filteredText = alphaWords.join(' ');
 
         let deTriLog = 0;
@@ -1865,15 +2634,7 @@ function createLangModel(seed) {
     return modelObj;
 }
 
-
-/***/ },
-
-/***/ 977
-(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
-
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   x: () => (/* binding */ LANG_MODEL_SEED)
-/* harmony export */ });
+;// ./src/lang/langModelSeed.js
 // GENERATED by tools/train-langmodel.js
 const LANG_MODEL_SEED = {
   "version": "v2.0.10",
@@ -6389,42 +7150,1109 @@ const LANG_MODEL_SEED = {
   ]
 };
 
+;// ./src/lang/segmenter.js
+// @ts-check
+/**
+ * segmenter.js — the DE/EN menu-text pipeline in one module.
+ *
+ * From outside, only two functions are reachable:
+ *   splitLanguage(text, options?) -> { de, en, raw, label, confidence, subScores, courses, notes, menuLabel }
+ *   charAffinities(text)          -> per-character language affinity (dev heatmap)
+ *
+ * menuLabel is the leading all-caps menu label of the source text
+ * (e.g. "WEIHNACHSMENÜ:"), or ''. When present it is the FIRST line of de/en
+ * (before the course bullets) and no longer appears in `notes`.
+ *
+ * blockFormat.js and this module share four helpers via internals.js
+ * (splitTopLevel, GERMAN_FUNCTION_WORDS, scoreSplit, resolveBoundary); those
+ * are internal seams, not part of the interface.
+ *
+ * FROZEN CONTRACT: splitLanguage always returns { de, en, raw } as
+ * bullet-prefixed strings. All other fields are additive.
+ *
+ * @typedef {Object} SubScores
+ * @property {number} anchor
+ * @property {number} purity
+ * @property {number} course
+ * @property {number} coverage
+ * @typedef {Object} Course
+ * @property {string} de
+ * @property {string} en
+ * @property {string} allergen
+ * @property {boolean} mono
+ * @property {boolean} anchored
+ */
+
+
+
+
+
+
+
+/* ── normalize: text cleanup, allergen paren repair, notes ─────────── */
+function isValidAllergen(content) {
+    if (typeof content !== 'string' || !content) return false;
+    return /^[A-Z](\s*,?\s*[A-Z])*$/.test(content.trim());
+}
+
+/**
+ * Closes an allergen parenthesis whose closing ')' is missing mid-text
+ * (source field corruption, e.g. "soup(GLM  Salat mit ...").
+ * A '(' whose content runs to the next '(' without a ')' is unclosed; if its
+ * content starts with an uppercase-only token (allergen-code shape, 1-8
+ * letters) followed by whitespace and real dish text (lowercase letters),
+ * the paren is closed right after the token. Anything else is left as-is —
+ * the trailing truncated paren case stays with the dedicated step 3b.
+ * @param {string} text
+ * @returns {string}
+ */
+function closeUnclosedAllergenParens(text) {
+    if (!text || typeof text !== 'string') return text;
+    let out = '';
+    let i = 0;
+    while (i < text.length) {
+        const ch = text[i];
+        out += ch;
+        if (ch !== '(') {
+            i++;
+            continue;
+        }
+        // Content of this paren: up to the next '(' or ')', whichever comes first
+        let j = i + 1;
+        while (j < text.length && text[j] !== '(' && text[j] !== ')') j++;
+        if (j < text.length && text[j] === ')') {
+            // Properly closed — copy verbatim
+            out += text.slice(i + 1, j + 1);
+            i = j + 1;
+            continue;
+        }
+        // Unclosed (next '(' or end of text): try to repair
+        const content = text.slice(i + 1, j);
+        const m = content.match(/^([A-Z]{1,8})\s+/);
+        if (m && /[a-zäöüß]/.test(content.slice(m[0].length))) {
+            out += m[1] + ') ' + content.slice(m[0].length);
+        } else {
+            out += content;
+        }
+        i = j;
+    }
+    return out;
+}
+
+function normalize(text) {
+    let modifiedText = text;
+    let notes = [];
+
+    // 1. Repair allergen-internal slashes: (A/F/N) -> (AFN)
+    modifiedText = modifiedText.replace(/\(([A-Z](?:\/[A-Z])+)\)/g, (match, p1) => {
+        return '(' + p1.replace(/\//g, '') + ')';
+    });
+
+    // 2. Repair slash-before-allergen: /ACLM) -> (ACLM)
+    modifiedText = modifiedText.replace(/\/([A-Z]{1,8})\)/g, '($1)');
+
+    // 2b. Close an allergen parenthesis whose ')' was dropped by the source,
+    //     e.g. "soup(GLM  Salat mit ..." -> "soup(GLM) Salat mit ...".
+    //     An unclosed paren mid-text otherwise swallows the following dishes
+    //     into one paren group, hiding the top-level '/' dish separators.
+    modifiedText = closeUnclosedAllergenParens(modifiedText);
+
+    // 4. Detect and park notes (doing it before step 3 to use the 6 spaces rule)
+    
+    // Pass 1: Extract "Achtung Änderung" specifically as requested
+    const aaRegex = /Achtung Änderung/gi;
+    const aaMatches = modifiedText.match(aaRegex);
+    if (aaMatches) {
+        aaMatches.forEach(m => {
+            notes.push(m.trim());
+            modifiedText = modifiedText.replace(m, ' ');
+        });
+    }
+
+    // Pass 2: Detect based on combinations
+    let parts = modifiedText.split(/ {6,}/);
+    if (parts.length > 1) {
+        let lastPart = parts[parts.length - 1];
+        let hasA = /!!!|!{3,}/.test(lastPart);
+        let hasB = /[A-ZÄÖÜ]{6,}/.test(lastPart);
+        let hasC = /ACHTUNG|Achtung|Änderung|ABHOLUNG|WERKSRESTAURANT/i.test(lastPart);
+        let hasD = !lastPart.includes(' / ') && !isValidAllergen(lastPart.replace(/[()]/g, ''));
+        
+        if ((hasA && hasB) || (hasA && hasC) || (hasB && hasC) || (hasD && hasC)) {
+            notes.push(lastPart.trim());
+            modifiedText = modifiedText.substring(0, modifiedText.lastIndexOf(lastPart)).trim();
+        }
+    } else {
+        let exclIndex = modifiedText.indexOf('!!!');
+        if (exclIndex !== -1) {
+            let lastPart = modifiedText.substring(exclIndex);
+            let hasA = true;
+            let hasB = /[A-ZÄÖÜ]{6,}/.test(lastPart);
+            let hasC = /ACHTUNG|Achtung|Änderung|ABHOLUNG|WERKSRESTAURANT/i.test(lastPart);
+            let hasD = false;
+            
+            if ((hasA && hasB) || (hasA && hasC) || (hasB && hasC) || (hasD && hasC)) {
+                notes.push(lastPart.trim());
+                modifiedText = modifiedText.substring(0, exclIndex).trim();
+            }
+        }
+    }
+
+    // 3a. Park a leading all-caps menu label (e.g. "WEIHNACHSMENÜ:") in its
+    //     own menuLabel field so it does not pollute the course text. It is
+    //     re-attached by splitLanguage() as the FIRST line of de/en
+    //     (design 2026-12: label before the courses, not after them).
+    let menuLabel = '';
+    const labelMatch = modifiedText.match(/^([A-ZÄÖÜ][A-ZÄÖÜ\s]*?):\s/);
+    if (labelMatch) {
+        menuLabel = (labelMatch[1].trim() + ':').trim();
+        modifiedText = modifiedText.slice(labelMatch[0].length).trim();
+    }
+
+    // 3. Collapse whitespace
+    modifiedText = modifiedText.replace(/\s{2,}/g, ' ').trim();
+
+    // 3b. Drop a truncated trailing parenthetical (the source field limit cuts
+    // mid-allergen, e.g. "... and yoghurt (")
+    modifiedText = modifiedText.replace(/\(\s*$/, '').trim();
+
+    return {
+        text: modifiedText,
+        notes: notes,
+        menuLabel: menuLabel
+    };
+}
+
+/* ── templates: fixed translations for known menu lines ────────────── */
+const TEMPLATES = [
+  {
+    test: (t) => /^Suppe\s*\/\s*Soup\s+Salat\s*\/\s*Salad\s+Dessert$/i.test(String(t).trim()),
+    result: {
+      de: '• Suppe\n• Salat\n• Dessert',
+      en: '• Soup\n• Salad\n• Dessert',
+      raw: '• Suppe / Soup\n• Salat / Salad\n• Dessert',
+      label: 'template',
+      confidence: 1.0,
+      subScores: { anchor: 1, purity: 1, course: 1, coverage: 1 },
+      notes: [],
+    },
+  },
+  {
+    test: (t) => /^Suppe\s*\/\s*Soup\s+Salat\s*\/\s*Salad\s*\/\s*Dessert$/i.test(String(t).trim()),
+    result: {
+      de: '• Suppe\n• Salat\n• Dessert',
+      en: '• Soup\n• Salad\n• Dessert',
+      raw: '• Suppe / Soup\n• Salat / Salad\n• Dessert',
+      label: 'template',
+      confidence: 1.0,
+      subScores: { anchor: 1, purity: 1, course: 1, coverage: 1 },
+      notes: [],
+    },
+  },
+  {
+    test: (t) => /^Suppr\s*\/\s*Soup\s+Salat\s*\/\s*Salad\s+Dessert$/i.test(String(t).trim()),
+    result: {
+      de: '• Suppe\n• Salat\n• Dessert',
+      en: '• Soup\n• Salad\n• Dessert',
+      raw: '• Suppe / Soup\n• Salat / Salad\n• Dessert',
+      label: 'template',
+      confidence: 1.0,
+      subScores: { anchor: 1, purity: 1, course: 1, coverage: 1 },
+      notes: [],
+    },
+  },
+  {
+    test: (t) => /^Suppe,\s*kleiner\s+(Salat|Beilagensalat)\s*\+\s*Des+ert\s*[/,]\s*(soup,?\s*)?small\s+salad\s+and\s+dessert$/i.test(String(t).trim()),
+    result: (t) => {
+      const parts = String(t).match(/^(.*?)\s*(?:\/|,)\s*((?:soup,?\s*)?small\s+salad\s+and\s+dessert)$/i);
+      return {
+        de: '• ' + (parts ? parts[1].trim() : String(t).trim()),
+        en: '• ' + (parts ? parts[2].trim() : String(t).trim()),
+        raw: '• ' + String(t).trim(),
+        label: 'template',
+        confidence: 1.0,
+        subScores: { anchor: 1, purity: 1, course: 1, coverage: 1 },
+        notes: [],
+      };
+    },
+  },
+];
+
+function matchTemplate(normalizedText) {
+  if (typeof normalizedText !== 'string' || !normalizedText) return null;
+
+  for (const tpl of TEMPLATES) {
+    if (tpl.test(normalizedText)) {
+      return typeof tpl.result === 'function' ? tpl.result(normalizedText) : tpl.result;
+    }
+  }
+
+  return null;
+}
+
+/* ── alignTrailing: move trailing English to the English side ──────── */
+const MIN_ENGLISH_SCORE = -0.8;
+const MIN_DETECT_CONFIDENCE = 0.7;
+
+
+function stripAllergenFromEnd(text, allergen) {
+    if (!allergen) return text;
+    const suffix = ` (${allergen})`;
+    if (text.endsWith(suffix)) return text.slice(0, -suffix.length).trim();
+    const idx = text.lastIndexOf(`(${allergen})`);
+    if (idx !== -1) return text.slice(0, idx).trim();
+    return text;
+}
+
+function hasGermanMarker(text) {
+    if (/[äöüßÄÖÜ]/.test(text)) return true;
+    const words = text.toLowerCase().match(/[a-zäöüß]+/g) || [];
+    return words.some(w => GERMAN_FUNCTION_WORDS.has(w) && !isLoanword(w));
+}
+
+function isStronglyEnglish(text, langModel) {
+    if (!text || hasGermanMarker(text)) return false;
+    return langModel.scoreLang(text) <= MIN_ENGLISH_SCORE;
+}
+
+function looksLikeAllergenParens(text) {
+    return /\(\s*[A-Z](\s*,?\s*[A-Z])*\s*\)\s*$/.test(text.trim());
+}
+
+function attachAllergenToPhrase(phrase, allergen) {
+    let enPhrase = phrase.replace(/\s*\([^)]*\)\s*$/, '').trim();
+    if (allergen && !looksLikeAllergenParens(enPhrase)) {
+        enPhrase = `${enPhrase} (${allergen})`;
+    }
+    return enPhrase;
+}
+
+function repairMonoTail(courses, langModel) {
+    const last = courses[courses.length - 1];
+    if (!last || last.anchored || !last.mono) return courses;
+
+    const tailText = last.de || '';
+    const phrases = splitTopLevel(tailText);
+    if (phrases.length < 2) return courses;
+
+    const germanCourses = courses.slice(0, -1);
+    if (germanCourses.length !== phrases.length) return courses;
+    if (germanCourses.some(c => !c.mono)) return courses;
+
+    let detectConfidence = 1.0;
+    for (const phrase of phrases) {
+        if (!isStronglyEnglish(phrase, langModel)) return courses;
+        if (langModel.scoreLang(phrase) > MIN_ENGLISH_SCORE - 0.5) detectConfidence -= 0.2;
+    }
+    if (detectConfidence < MIN_DETECT_CONFIDENCE) return courses;
+
+    return germanCourses.map((course, i) => ({
+        de: course.de,
+        en: attachAllergenToPhrase(phrases[i], course.allergen),
+        allergen: course.allergen,
+        mono: false,
+        anchored: course.anchored,
+    }));
+}
+
+function repairInterleavedEnglish(courses, langModel) {
+    if (courses.length < 2) return courses;
+
+    const changed = courses.slice();
+    let modified = false;
+
+    for (let i = 0; i < changed.length - 1; i++) {
+        const course = changed[i];
+        const next = changed[i + 1];
+        if (!course.mono || !next.mono) continue;
+
+        const nextText = stripAllergenFromEnd(next.de, next.allergen);
+        const phrases = splitTopLevel(nextText);
+        if (phrases.length === 0) continue;
+
+        const leading = phrases[0];
+        if (!isStronglyEnglish(leading, langModel)) continue;
+
+        const rest = phrases.slice(1).join(', ').trim();
+        if (!rest) continue;
+        const restHasGerman = (langModel.scoreLang(rest) > 0 || /[äöüßÄÖÜ]/.test(rest)) && /[a-zäöüß]{3,}/i.test(rest);
+        if (!restHasGerman) continue;
+
+        changed[i] = {
+            de: course.de,
+            en: attachAllergenToPhrase(leading, course.allergen),
+            allergen: course.allergen,
+            mono: false,
+            anchored: course.anchored,
+        };
+
+        if (rest) {
+            const newAllergen = next.allergen ? ` (${next.allergen})` : '';
+            changed[i + 1] = {
+                ...next,
+                de: `${rest}${newAllergen}`,
+                en: `${rest}${newAllergen}`,
+                mono: true,
+            };
+        } else {
+            changed.splice(i + 1, 1);
+            i--;
+        }
+        modified = true;
+    }
+
+    return modified ? changed : courses;
+}
+
+function repairSlashTail(courses, langModel) {
+    if (courses.length < 2) return courses;
+
+    const last = courses[courses.length - 1];
+    if (!last || last.anchored || last.mono) return courses;
+
+    const lastDe = stripAllergenFromEnd(last.de, last.allergen);
+    const lastEn = stripAllergenFromEnd(last.en, last.allergen);
+    if (!lastDe || !lastEn || lastDe === lastEn) return courses;
+
+    const germanCourses = courses.slice(0, -1);
+    let slashPhrases = splitTopLevel(lastEn);
+
+    // Format "DE1 (A) DE2 (B) EN1 / EN2": segmentation cuts the trailing block at
+    // the first slash, so EN1 lands on the course's de-side. When that de-side is
+    // itself strongly English, split the full trailing text to recover every EN dish.
+    if (slashPhrases.length !== germanCourses.length && isStronglyEnglish(lastDe, langModel)) {
+        const fullPhrases = splitTopLevel(lastDe + ' / ' + lastEn);
+        if (fullPhrases.length === germanCourses.length) slashPhrases = fullPhrases;
+    }
+
+    if (slashPhrases.length < 2) return courses;
+    if (germanCourses.length !== slashPhrases.length) return courses;
+    if (germanCourses.some(c => !c.mono)) return courses;
+
+    for (const phrase of slashPhrases) {
+        if (!isStronglyEnglish(phrase, langModel)) return courses;
+    }
+
+    return germanCourses.map((course, i) => ({
+        de: course.de,
+        en: attachAllergenToPhrase(slashPhrases[i], course.allergen),
+        allergen: course.allergen,
+        mono: false,
+        anchored: course.anchored,
+    }));
+}
+
+function alignTrailingEnglish(courses, langModel) {
+    if (!Array.isArray(courses) || courses.length < 2) return courses;
+
+    let result = repairInterleavedEnglish(courses, langModel);
+    result = repairMonoTail(result, langModel);
+    result = repairSlashTail(result, langModel);
+    return result;
+}
+
+/* ── boundary: language boundary inside a mixed chunk ──────────────── */
+
+/* ── dishes: split slash-separated combined dishes ─────────────────── */
+// Split a reconstructed bilingual segment "DE1 / EN1 DE2 / EN2 ..." into individual
+// dishes. The separator-slash count is the structural skeleton (every bilingual dish
+// is "German / English"); allergens are optional anchors handled by the caller.
+//
+// Each returned dish = { de, en, mono }. The caller (splitter.js) reattaches the
+// allergen to the LAST dish and assigns the `anchored` flag.
+function splitDishes(text, langModel) {
+    const t = String(text || '').replace(/\s*\/\s*/g, ' / ').replace(/\s+/g, ' ').trim();
+    if (!t) return [];
+
+    const tokens = t.split(' ');
+    const slashIdxs = [];
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i] === '/') slashIdxs.push(i);
+    }
+
+    // No slash -> a single mono dish (e.g. "Vanillapudding").
+    if (slashIdxs.length === 0) {
+        return [{ de: t, en: t, mono: true }];
+    }
+
+    // Exactly one slash -> a single bilingual dish.
+    if (slashIdxs.length === 1) {
+        const si = slashIdxs[0];
+        const de = tokens.slice(0, si).join(' ').trim();
+        const en = tokens.slice(si + 1).join(' ').trim();
+        if (!de || !en) {
+            const solo = de || en;
+            return [{ de: solo, en: solo, mono: true }];
+        }
+        return [{ de, en, mono: false }];
+    }
+
+    // Two or more slashes -> peel the first dish, recurse on the remainder.
+    // Structure between the first two slashes is "EN_1 ... DE_2"; the EN_1 -> DE_2
+    // boundary is resolved via the multi-signal detector below.
+    const s1 = slashIdxs[0];
+    const s2 = slashIdxs[1];
+    const de1 = tokens.slice(0, s1).join(' ').trim();
+    const mid = tokens.slice(s1 + 1, s2); // EN_1 ... DE_2
+    const tail = tokens.slice(s2 + 1).join(' ').trim();
+    // Bilingual dishes usually share their head noun ("Fusilli mit ... /
+    // Fusilli with ..."). If the word opening the tail (EN_2) also occurs
+    // inside mid, it most likely opens DE_2 — pass it as a bonus signal.
+    const k = findDishBoundary(mid, langModel, headBonusKey(mid, tail));
+
+    // No language boundary found inside `mid`: the segment between the first
+    // two slashes is monolingual (usually the English side of dish 1). The
+    // second slash is either internal to that English side ("thyme sauce /
+    // vegetables") or a real dish separator whose tail opens a glued DE/EN
+    // pair ("Currywurst mit Pommes (Pork) Curry sausage with fries"). Only a
+    // capitalized German dish name (or a bare capitalized brand word) opening
+    // the tail marks a separator; everything else stays on the English side.
+    if (k === -1) {
+        if (opensGluedDish(tail, langModel)) {
+            const first = { de: de1, en: mid.join(' ').trim() || de1, mono: false }
+            // The tail may itself carry the usual slash structure
+            // ("DE2 / EN2 DE3 / EN3") — let the recursion read it.
+            if (tail.includes('/')) return [first, ...splitDishes(tail, langModel)]
+            const cut = findTrailingBoundary(tail, langModel)
+            if (cut !== -1) {
+                const words = tail.split(/\s+/)
+                return [first, { de: words.slice(0, cut).join(' '), en: words.slice(cut).join(' '), mono: false }]
+            }
+            return [first, { de: tail, en: tail, mono: true }]
+        }
+        const en1 = tokens.slice(s1 + 1).join(' ').trim()
+        return [{ de: de1, en: en1 || de1, mono: false }]
+    }
+
+    const en1 = mid.slice(0, k).join(' ').trim();
+    const de2 = mid.slice(k).join(' ').trim();
+
+    const first = { de: de1, en: en1 || de1, mono: false };
+    const remainder = (de2 ? de2 + ' / ' : '/ ') + tail;
+    return [first, ...splitDishes(remainder, langModel)];
+}
+
+// Normalized comparison key for head-noun matching (case-insensitive,
+// punctuation-stripped). Returns '' when the tail opener is not a usable
+// signal: too short or lowercase (filters function words like "with").
+function headBonusKey(midTokens, tail) {
+    const first = String(tail || '').split(' ')[0] || '';
+    if (!/^[A-ZÄÖÜ]/.test(first)) return '';
+    const key = first.toLowerCase().replace(/[^a-zäöüß]/g, '');
+    if (key.length < 3) return '';
+    const wanted = new Set(midTokens.map(t => String(t).toLowerCase().replace(/[^a-zäöüß]/g, '')));
+    return wanted.has(key) ? key : '';
+}
+// Continuous language evidence per token: the trigram model's signed score
+// (positive = German, negative = English). Loanwords are neutral — they occur
+// on both sides ("Kichererbsencurry" vs "chickpea curry").
+// Capitalization is NOT used as evidence here: English dish text in the source
+// data capitalizes freely ("Indian: Mix Sabji", "Vegetables"), so a hard
+// "capital => German" rule drowns the model signal. It only breaks ties.
+function findDishBoundary(midTokens, langModel, headKey = '') {
+    const n = midTokens.length
+    if (n <= 1) return -1
+
+    const EPS = 1e-9
+    const HEAD_BONUS = 3.0
+    const scores = midTokens.map(t => isLoanword(t) ? 0 : langModel.scoreLang(t))
+    const norm = t => String(t).toLowerCase().replace(/[^a-zäöüß]/g, '')
+
+    let bestK = -1
+    let bestPenalty = Infinity
+    let bestCap = -1
+    let found = false
+
+    for (let k = 1; k < n; k++) {
+        // Guard: a real dish boundary starts at a capitalized word (the German
+        // dish name). An internal slash inside an English list such as
+        // "sauce / vegetables" never sits before a capital, so it is rejected.
+        if (!/^[A-ZÄÖÜ]/.test(midTokens[k])) continue
+
+        // Left of the boundary should be English, right should be German:
+        // penalize German evidence left + English evidence right.
+        let penalty = 0
+        for (let i = 0; i < k; i++) if (scores[i] > 0) penalty += scores[i]
+        for (let i = k; i < n; i++) if (scores[i] < 0) penalty -= scores[i]
+
+        const cap = /^[A-ZÄÖÜ]/.test(midTokens[k]) ? 1 : 0
+        if (headKey && norm(midTokens[k]) === headKey && cap) penalty -= HEAD_BONUS
+
+        if (penalty < bestPenalty - EPS || (Math.abs(penalty - bestPenalty) <= EPS && cap > bestCap)) {
+            bestPenalty = penalty
+            bestCap = cap
+            bestK = k
+            found = true
+        }
+    }
+
+    if (!found) return -1
+    return bestK
+}
+
+// Language boundary inside a glued "DE ... EN" pair (the tail of a split whose
+// dish separator slash sits before the German dish name). Mirrors
+// findDishBoundary with the languages swapped: penalize English evidence left
+// of the boundary and German evidence right of it, and require both halves to
+// read decisively (left German, right English) — the same confidence pattern
+// resolveBoundary/resolveInlineBoundary apply. Ingredient parentheticals stay
+// with the left (German) dish, so a boundary never opens right before one
+// ("Pommes (Pork) Curry sausage").
+function findTrailingBoundary(tail, langModel) {
+    const words = String(tail || '').trim().split(/\s+/)
+    const n = words.length
+    if (n <= 1) return -1
+
+    const EPS = 1e-9
+    const MIN_LEFT_GERMAN = 1.0
+    const MIN_RIGHT_ENGLISH = -3.0
+    const scores = words.map(w => isLoanword(w) ? 0 : langModel.scoreLang(w))
+
+    let bestK = -1
+    let bestPenalty = Infinity
+    let bestCap = -1
+
+    for (let k = 1; k < n; k++) {
+        if (/^\(/.test(words[k])) continue
+
+        const leftText = words.slice(0, k).join(' ')
+        const rightText = words.slice(k).join(' ')
+        const leftScore = langModel.scoreLang(leftText)
+        const rightScore = langModel.scoreLang(rightText)
+        if (leftScore < MIN_LEFT_GERMAN || rightScore > MIN_RIGHT_ENGLISH) continue
+
+        let penalty = 0
+        for (let i = 0; i < k; i++) if (scores[i] < 0) penalty -= scores[i]
+        for (let i = k; i < n; i++) if (scores[i] > 0) penalty += scores[i]
+
+        const cap = /^[A-ZÄÖÜ]/.test(words[k]) ? 1 : 0
+        if (penalty < bestPenalty - EPS || (Math.abs(penalty - bestPenalty) <= EPS && cap > bestCap)) {
+            bestPenalty = penalty
+            bestCap = cap
+            bestK = k
+        }
+    }
+
+    return bestK
+}
+
+// The slash after a monolingual `mid` opens a new dish when the tail starts
+// with a capitalized German dish name (issue #34, W17). A bare capitalized
+// word is a mono course ("Corny"); longer tails must not read entirely
+// English, otherwise the slash is internal to an English list
+// ("Chef salad with chicken and egg") and the whole remainder stays on the
+// English side.
+function opensGluedDish(tail, langModel) {
+    const words = String(tail || '').trim().split(/\s+/)
+    const first = words[0] || ''
+    if (!/^[A-ZÄÖÜ]/.test(first)) return false
+    return words.length === 1 || !isStronglyEnglish(tail, langModel)
+}
+
+/* ── segment: text -> candidate courses ────────────────────────────── */
+/**
+ * Segments a normalized menu text into separate course objects.
+ * 
+ * @param {string} normalizedText 
+ * @returns {Array<{de: string, en: string, allergen: string, mono: boolean, anchored: boolean}>}
+ */
+function segment(normalizedText) {
+  if (!normalizedText || typeof normalizedText !== 'string') {
+    return [];
+  }
+
+  const courses = [];
+  const parenRegex = /\(([^()]+)\)\s*(?!\s*\/)/g;
+  let match;
+  let lastScanIndex = 0;
+
+  while ((match = parenRegex.exec(normalizedText)) !== null) {
+    const content = match[1];
+    if (isValidAllergen(content)) {
+      // End of this course segment is at the end of the matched parenthesis
+      const segmentEndIndex = match.index + match[0].length;
+      let segmentText = normalizedText.substring(lastScanIndex, segmentEndIndex);
+      
+      courses.push(processSegment(segmentText, content, true));
+      lastScanIndex = segmentEndIndex;
+    }
+  }
+
+  // Any remaining text after the last valid allergen is an unanchored segment
+  if (lastScanIndex < normalizedText.length) {
+    const remainingText = normalizedText.substring(lastScanIndex).trim();
+    if (remainingText) {
+      courses.push(processSegment(remainingText, "", false));
+    }
+  }
+
+  return courses;
+}
+
+function processSegment(segmentText, allergen, anchored) {
+  // 1. Strip the allergen code from the end of the segment text if it exists
+  let textWithoutAllergen = segmentText;
+  if (allergen) {
+    const suffix = `(${allergen})`;
+    if (textWithoutAllergen.endsWith(suffix)) {
+      textWithoutAllergen = textWithoutAllergen.substring(0, textWithoutAllergen.length - suffix.length);
+    } else {
+      // In case of whitespace before the parenthesis in the raw segment
+      const lastParenIndex = textWithoutAllergen.lastIndexOf(`(${allergen})`);
+      if (lastParenIndex !== -1) {
+        textWithoutAllergen = textWithoutAllergen.substring(0, lastParenIndex);
+      }
+    }
+  }
+  textWithoutAllergen = textWithoutAllergen.trim();
+
+  // 2. Split DE|EN at the FIRST slash that is NOT inside parentheses
+  //    (skips slashes in e.g. "(Schwein/Rind)" or "(pork/beef)")
+  let de, en, mono;
+  let slashIdx = -1;
+  let parenDepth = 0;
+  for (let i = 0; i < textWithoutAllergen.length; i++) {
+    const ch = textWithoutAllergen[i];
+    if (ch === '(') parenDepth++;
+    else if (ch === ')') parenDepth--;
+    else if (ch === '/' && parenDepth === 0) { slashIdx = i; break; }
+  }
+  if (slashIdx === -1 && parenDepth > 0) {
+    const openIdx = textWithoutAllergen.indexOf('(');
+    parenDepth = 0;
+    for (let i = 0; i < textWithoutAllergen.length; i++) {
+      const ch = textWithoutAllergen[i];
+      if (i === openIdx) continue;
+      if (ch === '(') parenDepth++;
+      else if (ch === ')') parenDepth--;
+      else if (ch === '/' && parenDepth === 0) { slashIdx = i; break; }
+    }
+  }
+  if (slashIdx !== -1) {
+    // Expand to surrounding whitespace (equivalent to the old /\s*\/\s*/ match)
+    let left = slashIdx;
+    let right = slashIdx + 1;
+    while (left > 0 && textWithoutAllergen[left - 1] === ' ') left--;
+    while (right < textWithoutAllergen.length && textWithoutAllergen[right] === ' ') right++;
+    de = textWithoutAllergen.substring(0, left).trim();
+    en = textWithoutAllergen.substring(right).trim();
+    mono = false;
+  } else {
+    de = textWithoutAllergen;
+    en = textWithoutAllergen;
+    mono = true;
+  }
+
+  // 3. Re-attach allergen if it exists and not already present
+  if (allergen) {
+    const aSuffix = ` (${allergen})`;
+    de = de.includes(`(${allergen})`) ? de : `${de}${aSuffix}`;
+    en = en.includes(`(${allergen})`) ? en : `${en}${aSuffix}`;
+  }
+
+  return {
+    de,
+    en,
+    allergen,
+    mono,
+    anchored
+  };
+}
+
+/* ── splitter: the orchestrator ────────────────────────────────────── */
+// The lang model is immutable after construction (no delta/learning mutations),
+// so a single module-level instance is reused across all splits instead of
+// rebuilding the trigram tables on every splitLanguage() call.
+const SHARED_LANG_MODEL = createLangModel(LANG_MODEL_SEED);
+
+function stripAllergen(text, allergen) {
+    if (!text) return '';
+    let out = text;
+    if (allergen) {
+        const suffix = `(${allergen})`;
+        const idx = out.lastIndexOf(suffix);
+        if (idx !== -1) out = out.slice(0, idx) + out.slice(idx + suffix.length);
+    }
+    return out.replace(/\s+/g, ' ').trim();
+}
+
+function attachAllergen(dish, allergen, anchored) {
+    let de = dish.de || '';
+    let en = dish.en || '';
+    if (allergen) {
+        const tag = ` (${allergen})`;
+        if (!de.includes(`(${allergen})`)) de = de + tag;
+        if (!en.includes(`(${allergen})`)) en = en + tag;
+    }
+    return { de, en, allergen: allergen || '', mono: !!dish.mono, anchored: !!anchored };
+}
+
+// Allergen-internal slashes are repaired during normalization, so a "/" surviving
+// paren removal can only be a dish separator => merged dishes.
+
+function repairMergedCourses(courses, langModel) {
+    const repaired = [];
+    for (const course of courses) {
+        if (!course.mono && hasSeparatorSlash(course.en)) {
+            const allergen = course.allergen || '';
+            const fullText = stripAllergen(course.de, allergen) + ' / ' + stripAllergen(course.en, allergen);
+            const dishes = splitDishes(fullText, langModel);
+            if (dishes.length >= 2) {
+                dishes.forEach((dish, idx) => {
+                    const isLast = idx === dishes.length - 1;
+                    repaired.push(attachAllergen(dish, isLast ? allergen : '', isLast ? course.anchored : false));
+                });
+                continue;
+            }
+            // No split found: slash is internal to a single bilingual dish.
+            course.internalSlash = true;
+        }
+        repaired.push(course);
+    }
+    return repaired;
+}
+
+function peelGluedTailFromUnanchored(courses, langModel) {
+    for (let i = 0; i < courses.length; i++) {
+        const course = courses[i];
+        if (!course.anchored && course.en && !hasSeparatorSlash(course.en) && langModel.scoreLang(course.en) > 0) {
+            const { enPart, deCut } = resolveBoundary(course.en, langModel);
+            if (deCut) {
+                if (course.mono) {
+                    course.en = enPart;
+                    course.de = deCut;
+                    course.mono = false;
+                } else {
+                    courses[i].en = enPart;
+                    courses.splice(i + 1, 0, { de: deCut, en: deCut, mono: true, anchored: false, internalSlash: false });
+                }
+            }
+        }
+    }
+    return courses;
+}
+
+function peelTrailingMonoCourse(courses) {
+    if (courses.length !== 2) return courses;
+    const last = courses[1];
+    const allergen = last.allergen || '';
+
+    const enWords = stripAllergen(last.en, allergen).split(/\s+/);
+    if (enWords.length < 2) return courses;
+
+    const word = enWords[enWords.length - 1];
+    if (!/^[A-ZÄÖÜ][a-zäöüß]/.test(word)) return courses;
+
+    const newEn = enWords.slice(0, -1).join(' ');
+    const deNoAllergen = stripAllergen(last.de, allergen);
+    const deWords = deNoAllergen.split(/\s+/);
+    const newDe = (deWords.length >= 2 && deWords[deWords.length - 1] === word)
+        ? deWords.slice(0, -1).join(' ')
+        : deNoAllergen;
+
+    courses[1] = { de: newDe, en: newEn, allergen: '', mono: newDe === newEn, anchored: false, internalSlash: courses[1].internalSlash };
+    const monoText = allergen ? `${word} (${allergen})` : word;
+    courses.push({ de: monoText, en: monoText, allergen, mono: true, anchored: !!allergen });
+    return courses;
+}
+
+// Merge a trailing mono course that is only a non-allergen parenthetical
+// ingredient/meat annotation back into the previous anchored course.
+// Example (Friday single-course menus): "... (ACGLMF)(Beef, Pork)" should be
+// one course, not three.
+function mergeTrailingAnnotations(courses) {
+    if (courses.length < 2) return courses;
+    const last = courses[courses.length - 1];
+    if (last.anchored || !last.mono) return courses;
+
+    const text = (last.de || '').trim();
+    // Parenthetical with comma- or slash-separated words (meat/ingredient lists).
+    // Must not look like an allergen code (those are handled by segment()).
+    if (!/^\(\s*[A-Za-z][A-Za-z]*(?:\s*[，,\/]\s*[A-Za-z][A-Za-z]*)*\s*\)$/.test(text)) {
+        return courses;
+    }
+
+    const prev = courses[courses.length - 2];
+    prev.de = ((prev.de || '') + ' ' + text).trim();
+    prev.en = ((prev.en || '') + ' ' + text).trim();
+    courses.pop();
+    return courses;
+}
+
+// Per-character language affinity for the dev-mode heatmap. The UI used to
+// build its own lang model for this; it goes through the segmenter now.
+function charAffinities(text) {
+    return SHARED_LANG_MODEL.scoreCharAffinities(text);
+}
+
+function splitLanguage(text, options = {}) {
+    if (!text) return { de: '', en: '', raw: '', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, label: 'fallback', notes: [], menuLabel: '' };
+
+    const { text: normText, notes, menuLabel } = normalize(text);
+
+    const tplResult = matchTemplate(normText);
+    if (tplResult) {
+        tplResult.raw = '• ' + text;
+        tplResult.notes = notes;
+        tplResult.menuLabel = menuLabel;
+        if (menuLabel) {
+            tplResult.de = menuLabel + '\n' + tplResult.de;
+            tplResult.en = menuLabel + '\n' + tplResult.en;
+        }
+        return tplResult;
+    }
+
+    const langModel = (options && options.langModel) ? options.langModel : SHARED_LANG_MODEL;
+
+    const blockResult = splitBlockFormat(normText, langModel);
+    if (blockResult) {
+        const noteText = notes.length > 0 ? '\n' + notes.join(' ') : '';
+        if (menuLabel) {
+            blockResult.de = menuLabel + '\n' + blockResult.de;
+            blockResult.en = menuLabel + '\n' + blockResult.en;
+            blockResult.raw = menuLabel + '\n' + blockResult.raw;
+        }
+        blockResult.de += noteText;
+        blockResult.en += noteText;
+        blockResult.raw += noteText;
+        blockResult.notes = notes;
+        blockResult.menuLabel = menuLabel;
+        return blockResult;
+    }
+
+    let courses = segment(normText);
+    courses = mergeTrailingAnnotations(courses);
+    courses = alignTrailingEnglish(courses, langModel);
+    courses = repairMergedCourses(courses, langModel);
+    courses = peelGluedTailFromUnanchored(courses, langModel);
+    courses = peelTrailingMonoCourse(courses);
+
+    const deParts = [];
+    const enParts = [];
+
+    for (const course of courses) {
+        const dePart = course.de;
+        const enPart = course.en;
+        deParts.push(dePart);
+        enParts.push(enPart);
+    }
+
+    if (deParts.length > 3 || enParts.length > 3) {
+        const formattedRaw = '• ' + text.replace(/(?:\(|(?:\/|\s|^))([A-Z,]+)\)\s*(?=\S)(?!\s*\/)/g, '($1)\n• ').replace(/^• • /, '• ');
+        // formattedRaw keeps the original text including the leading label, so
+        // the label is NOT prepended again here — menuLabel is only reported.
+        return { de: formattedRaw, en: formattedRaw, raw: formattedRaw, label: 'fallback', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, notes, menuLabel };
+    }
+
+    const de = deParts.length > 0 ? '• ' + deParts.join('\n• ') : '';
+    const en = enParts.length > 0 ? '• ' + enParts.join('\n• ') : '';
+
+    const { confidence, subScores, label } = scoreSplit({ courses, notes, raw: normText, langModel });
+
+    const noteText = notes.length > 0 ? '\n' + notes.join(' ') : '';
+    // Design 2026-12: the menu label is the FIRST line, before the courses.
+    // raw is built from the labeled de, so the label is included there too.
+    const labeledDe = menuLabel && de ? menuLabel + '\n' + de : de;
+    const labeledEn = menuLabel && en ? menuLabel + '\n' + en : en;
+    return { de: labeledDe + noteText, en: labeledEn + noteText, raw: labeledDe + noteText, confidence, subScores, label, notes, menuLabel };
+}
+
 
 /***/ },
 
-/***/ 830
+/***/ 350
 (__unused_webpack_module, __webpack_exports__, __webpack_require__) {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   n: () => (/* binding */ isLoanword)
+/* harmony export */   Ap: () => (/* binding */ addTag),
+/* harmony export */   IL: () => (/* binding */ initMenuSession),
+/* harmony export */   TM: () => (/* binding */ saveFlags),
+/* harmony export */   b4: () => (/* binding */ removeTag),
+/* harmony export */   jP: () => (/* binding */ refreshBell),
+/* harmony export */   lA: () => (/* binding */ setFlag),
+/* harmony export */   mk: () => (/* binding */ publish),
+/* harmony export */   wE: () => (/* binding */ loadMenu),
+/* harmony export */   xl: () => (/* binding */ saveMenuCache)
 /* harmony export */ });
-/* unused harmony export LOANWORDS */
-// Cross-lingual food loanwords that appear (often capitalized) in BOTH German and
-// English menu descriptions and may score "German-ish" on the trigram model.
-//
-// Used for two purposes:
-//  1. dishes.js  — avoid mistaking a loanword inside an English dish name for the
-//                  start of the next German dish (small tie-breaker penalty).
-//  2. score.js   — exempt these from the asymmetric "German-word-inside-English"
-//                  purity penalty, so a legit English dish name isn't punished.
-const LOANWORDS = new Set([
-    'gnocchi', 'risotto', 'tiramisu', 'ravioli', 'lasagne', 'lasagna', 'pasta', 'penne',
-    'spaghetti', 'pesto', 'ratatouille', 'stifado', 'gulasch', 'goulash', 'couscous',
-    'bulgur', 'falafel', 'hummus', 'masala', 'chana', 'ravaya', 'yakitori', 'donut',
-    'muffin', 'parmesan', 'mozzarella', 'feta', 'focaccia', 'baguette', 'panini',
-    'gyros', 'baklava', 'wrap', 'bowl', 'dip', 'wok', 'sushi', 'curry', 'chili',
-    'nachos', 'tacos', 'burrito', 'kebab', 'doner', 'quiche', 'wedges', 'polenta',
-    'ciabatta', 'bruschetta', 'antipasti', 'carpaccio', 'bolognese', 'pomodoro',
-    'tagliatelle', 'carbonara', 'arrabiata', 'arabiata',
-    'schnitzel', 'schöberl', 'backerbsen', 'strudel', 'spätzle', 'spaetzle',
-    'pizza', 'zucchini', 'minestrone', 'cheddar', 'tofu', 'croutons', 'quinoa',
-    'harissa', 'prosciutto', 'steak', 'burger'
-]);
+/* unused harmony exports refreshBadge, saveHighlightTags */
+/* harmony import */ var _state_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(901);
+/* harmony import */ var _constants_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(521);
+// @ts-check
+/**
+ * menu_session.js — owns "state changed ⇒ UI updated".
+ *
+ * Before this module, a dozen call sites hand-sequenced
+ * "mutate state → write cache → renderVisibleWeeks → updateNextWeekBadge →
+ * updateAlarmBell". Each operation below encapsulates one such sequence so the
+ * callers no longer know the order.
+ *
+ * The render/notify functions and the toast/refresh helpers are INJECTED at
+ * boot (see index.js) rather than imported: importing ui_helpers.js or
+ * actions.js here would close a cycle (actions → menu_session → ui_helpers →
+ * actions) and that is exactly the class of bug that once broke the webpack
+ * bundle. menu_session.js therefore imports only leaves: state.js and
+ * constants.js.
+ */
 
-function isLoanword(token) {
-    if (!token) return false;
-    const w = String(token).toLowerCase().replace(/[^a-zäöüß]/g, '');
-    return w.length > 0 && LOANWORDS.has(w);
+
+
+
+/**
+ * @typedef {Object} MenuSessionDeps
+ * @property {Function} render  redraw the visible weeks
+ * @property {Function} badge   refresh the next-week badge
+ * @property {Function} bell    refresh the alarm bell
+ * @property {Function} toast   show a toast
+ * @property {Function} refreshFlags  re-check flagged items
+ * @property {Function} t       translate a key
+ */
+
+/** @type {MenuSessionDeps} */
+let deps = {
+    render() {},
+    badge() {},
+    bell() {},
+    toast() {},
+    refreshFlags() {},
+    t: (k) => k,
+};
+
+/**
+ * Wire the UI/notify side effects. Called once from index.js at boot.
+ * @param {Partial<MenuSessionDeps>} d
+ */
+function initMenuSession(d) {
+    deps = { ...deps, ...d };
+}
+
+/**
+ * The re-render tail: redraw the visible weeks, then optionally the next-week
+ * badge and the alarm bell. Every state change goes through here.
+ * @param {Object} [opts]
+ * @param {boolean} [opts.badge]
+ * @param {boolean} [opts.bell]
+ */
+function publish({ badge = false, bell = false } = {}) {
+    deps.render();
+    if (badge) deps.badge();
+    if (bell) deps.bell();
+}
+
+/** Refresh only the alarm bell (no re-render). */
+function refreshBell() { deps.bell(); }
+
+/** Refresh only the next-week badge (no re-render). */
+function refreshBadge() { deps.badge(); }
+
+/** Persist the menu cache (allWeeks) to localStorage. */
+function saveMenuCache() {
+    try {
+        localStorage.setItem(_constants_js__WEBPACK_IMPORTED_MODULE_1__.LS.MENU_CACHE, JSON.stringify(_state_js__WEBPACK_IMPORTED_MODULE_0__/* .allWeeks */ .p_));
+        localStorage.setItem(_constants_js__WEBPACK_IMPORTED_MODULE_1__.LS.MENU_CACHE_TS, new Date().toISOString());
+    } catch (e) {
+        console.warn('Failed to cache menu data:', e);
+    }
+}
+
+/** Persist the user's flagged item ids. */
+function saveFlags() {
+    localStorage.setItem(_constants_js__WEBPACK_IMPORTED_MODULE_1__.LS.FLAGS, JSON.stringify([..._state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY]));
+}
+
+/** Persist the highlight tags and refresh (re-render + badge). */
+function saveHighlightTags() {
+    localStorage.setItem(_constants_js__WEBPACK_IMPORTED_MODULE_1__.LS.HIGHLIGHT_TAGS, JSON.stringify(_state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz));
+    publish({ badge: true });
+}
+
+/**
+ * Apply freshly loaded menu state, optionally cache it, then refresh.
+ * `after` runs between the state write and the re-render (e.g. updateAuthUI,
+ * updateLastUpdatedTime) so the existing order is preserved exactly.
+ * @param {Object} opts
+ * @param {any[]} opts.allWeeks
+ * @param {number} [opts.week]
+ * @param {number} [opts.year]
+ * @param {boolean} [opts.cache]
+ * @param {boolean} [opts.badge]
+ * @param {boolean} [opts.bell]
+ * @param {() => void} [opts.after]
+ */
+function loadMenu({ allWeeks: weeks, week, year, cache = false, badge = true, bell = true, after }) {
+    (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setAllWeeks */ .tn)(weeks);
+    if (cache) saveMenuCache();
+    if (week != null) (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setCurrentWeekNumber */ .Xt)(week);
+    if (year != null) (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setCurrentYear */ .pK)(year);
+    if (typeof after === 'function') after();
+    publish({ badge, bell });
+}
+
+/**
+ * Toggle a flagged item: persist the flag, then either refresh the flagged
+ * items (added) or just re-render + alarm bell (removed).
+ * @param {string} date
+ * @param {number} articleId
+ * @param {string} name
+ * @param {string} [cutoff]
+ */
+function setFlag(date, articleId, name, cutoff) {
+    const id = `${date}_${articleId}`;
+    let flagAdded = false;
+    if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.has(id)) {
+        _state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.delete(id);
+        deps.toast(`${deps.t('flagRemoved')} ${name}`, 'success');
+    } else {
+        _state_js__WEBPACK_IMPORTED_MODULE_0__/* .userFlags */ .BY.add(id);
+        flagAdded = true;
+        deps.toast(`${deps.t('flagActivated')} ${name}`, 'success');
+        if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+            Notification.requestPermission();
+        }
+    }
+    saveFlags();
+
+    if (flagAdded) {
+        deps.refreshFlags();
+    } else {
+        // Order preserved from the original toggleFlag: bell, then re-render.
+        deps.bell();
+        deps.render();
+    }
+}
+
+/**
+ * Add a highlight tag. Validates the tag, persists and refreshes on success.
+ * @param {string} tag
+ * @returns {boolean} whether the tag was added
+ */
+function addTag(tag) {
+    if (!tag) return false;
+    tag = tag.trim();
+    if (tag.length < 2) {
+        deps.toast('Tag muss mindestens 2 Zeichen lang sein.', 'error');
+        return false;
+    }
+    if (tag.length > 20) {
+        deps.toast('Tag darf maximal 20 Zeichen lang sein.', 'error');
+        return false;
+    }
+    if (!/^[a-zA-Z0-9äöüÄÖÜß\s\-\.]+$/.test(tag)) {
+        deps.toast('Ungültige Zeichen im Tag.', 'error');
+        return false;
+    }
+    if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz.includes(tag)) return false;
+    (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setHighlightTags */ .iw)([..._state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz, tag]);
+    saveHighlightTags();
+    return true;
+}
+
+/**
+ * Remove a highlight tag, persist and refresh.
+ * @param {string} tag
+ */
+function removeTag(tag) {
+    (0,_state_js__WEBPACK_IMPORTED_MODULE_0__/* .setHighlightTags */ .iw)(_state_js__WEBPACK_IMPORTED_MODULE_0__/* .highlightTags */ .yz.filter((x) => x !== tag));
+    saveHighlightTags();
 }
 
 
@@ -6457,7 +8285,7 @@ function isLoanword(token) {
 /* harmony export */   yz: () => (/* binding */ highlightTags)
 /* harmony export */ });
 /* unused harmony export setUserFlags */
-/* harmony import */ var _utils_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(801);
+/* harmony import */ var _utils_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(413);
 /* harmony import */ var _constants_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(521);
 
 
@@ -6834,14 +8662,16 @@ __webpack_require__.d(__webpack_exports__, {
 
 // EXTERNAL MODULE: ./src/state.js
 var state = __webpack_require__(901);
-// EXTERNAL MODULE: ./src/utils.js + 8 modules
-var utils = __webpack_require__(801);
+// EXTERNAL MODULE: ./src/utils.js
+var utils = __webpack_require__(413);
 // EXTERNAL MODULE: ./src/constants.js
 var constants = __webpack_require__(521);
 // EXTERNAL MODULE: ./src/api.js
 var api = __webpack_require__(672);
 // EXTERNAL MODULE: ./src/actions.js
 var actions = __webpack_require__(367);
+// EXTERNAL MODULE: ./src/menu_session.js
+var menu_session = __webpack_require__(350);
 // EXTERNAL MODULE: ./src/i18n.js
 var i18n = __webpack_require__(646);
 ;// ./src/image_search.js
@@ -6855,37 +8685,91 @@ var i18n = __webpack_require__(646);
 
 
 /**
+ * The course lines of a split for a language mode, with the leading menu
+ * label line (split.menuLabel, e.g. "WEIHNACHSMENÜ:") skipped so that line
+ * indices address courses only. Splits without a menuLabel field behave as
+ * before (every non-empty line is a course line). The label line itself is
+ * not a course and never appears in the result.
+ * @param {Object|null} split splitLanguage result (fields: de, en, menuLabel)
+ * @param {'de'|'en'|'all'} langMode Current language mode
+ * @returns {string[]} Non-empty, trimmed course lines
+ */
+function getCourseLines(split, langMode) {
+    if (!split) return []
+    const text = String(langMode === 'en' ? split.en : split.de || '')
+    let lines = text.split('\n').map(s => s.trim()).filter(Boolean)
+    if (lines.length > 0 && split.menuLabel && lines[0] === split.menuLabel) {
+        lines = lines.slice(1)
+    }
+    return lines
+}
+
+/**
  * Derives the main-course line from a language split result.
- * Only confident splits (label 'high') in de/en mode qualify; the second
- * course line is the main dish, single-course menus fall back to that line.
+ * Confident splits (label 'high' or 'medium') in de/en mode qualify; the
+ * second course line is the main dish, single-course menus fall back to that
+ * line. A leading menu label line (split.menuLabel) is skipped, so the
+ * second course stays the second course even with the label in front.
  * @param {Object|null} split splitLanguage result (fields: de, en, label)
  * @param {'de'|'en'|'all'} langMode Current language mode
  * @returns {Object|null} Main course line ({text, lang}) or null
  */
 function getMainCourseLine(split, langMode) {
     if (langMode === 'all') return null
-    if (!split || split.label !== 'high') return null
-    const lines = String(langMode === 'en' ? split.en : split.de || '').split('\n').map(s => s.trim()).filter(Boolean)
+    if (!split || (split.label !== 'high' && split.label !== 'medium')) return null
+    const lines = getCourseLines(split, langMode)
     if (lines.length >= 2) return { text: lines[1], lang: langMode }
     if (lines.length === 1) return { text: lines[0], lang: langMode }
     return null
+}
+
+// Generische Menü-Zeilen ("Suppe, kleiner Salat + Dessert", "Kleine
+// Hauptspeise von Menü 3") enthalten keinen Gerichtsnamen — für sie gibt es
+// kein sinnvolles Rezeptfoto, weder beim Worker noch bei Wikipedia/Commons.
+// Die Zeile bekommt keinen Bild-Link (statt eines beliebigen Müll-Treffers).
+const GENERIC_QUERY_WORDS = new Set([
+    'suppe', 'salat', 'dessert', 'nachspeise', 'hauptspeise', 'vorspeise',
+    'menue', 'tagesmenue', 'tagesmenu', 'menueplan', 'kombination',
+    'kleiner', 'kleine', 'grosser', 'grosse', 'mit', 'und', 'oder', 'von', 'vom',
+    'beilage', 'beilagen', 'mix'
+])
+
+// Side-Fragmente, deren Hauptgericht der Splitter verschluckt hat ("mit
+// Nachos", "mit Tomatensauce", "mit Oliven"), sind keine Gerichtsnamen —
+// für sie gibt es kein sinnvolles Rezeptfoto, weder beim Worker noch bei
+// Wikipedia/Commons. Die Zeile bekommt keinen Bild-Link (statt eines
+// beliebigen Müll-Treffers).
+const SIDE_START_RE = /^(mit|an|dazu|und|oder|als|beilage)\b/i
+
+function isGenericDishQuery(cleaned) {
+    if (SIDE_START_RE.test(cleaned.toLowerCase())) return true
+    const tokens = cleaned.toLowerCase()
+        .split(/[\s,+/&·]+/)
+        .map(token => token
+            .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+            .replace(/[^a-z]/g, ''))
+        .filter(token => token && !/^\d+$/.test(token))
+    return tokens.length > 0 && tokens.every(token => GENERIC_QUERY_WORDS.has(token))
 }
 
 /**
  * Cleans a dish line into a search query: strips allergen codes in
  * parentheses and prices, compresses whitespace and edge commas.
  * @param {string} text Raw dish line
- * @returns {string|null} Sanitized query or null if too short
+ * @returns {string|null} Sanitized query or null if too short/generic
  */
 function sanitizeDishQuery(text) {
     const cleaned = String(text || '')
-        .replace(/\s*\([A-Za-z]{1,4}(?:\s*,\s*[A-Za-z]{1,4})*\)/g, '')
+        .replace(/\s*\([^()]*\)/g, '')
+        .replace(/["„“”]/g, '')
         .replace(/\d+[.,]\d+\s*€?/g, '')
         .replace(/^[\s•·▪◦‣*–—-]+/, '')
+        .replace(/\s*-\s*/g, '-')
         .replace(/\s+/g, ' ')
         .trim()
         .replace(/^[,\s]+|[,\s]+$/g, '')
     if (cleaned.length < 3) return null
+    if (isGenericDishQuery(cleaned)) return null
     return cleaned
 }
 
@@ -6921,9 +8805,10 @@ function queryCandidates(query) {
  * @param {string} query Sanitized dish query
  * @param {'de'|'en'} [lang] Query language hint passed through to the worker (defaults to 'de')
  * @param {AbortSignal} [cancelSignal] Aborts the search when the popup closes
+ * @param {string} [queryDe] German dish name — German recipe sites always search German
  * @returns {Promise<{images: {url: string, license: string, creator: string}[], source: string|null, cached?: boolean}>}
  */
-async function fetchDishImages(query, lang, cancelSignal) {
+async function fetchDishImages(query, lang, cancelSignal, queryDe) {
     if (cancelSignal && cancelSignal.aborted) return { images: [], source: null }
     const key = query.trim().replace(/\s+/g, ' ').toLowerCase()
     const note = (level, message) => {
@@ -6931,6 +8816,27 @@ async function fetchDishImages(query, lang, cancelSignal) {
         console[level](`[Kantine] Bildersuche: ${message}`)
     }
     const cache = readDishImageCache()
+    // Selbstreinigung: abgelaufene Einträge bei jedem Zugriff entfernen —
+    // so werden alte Bilder automatisch aussortiert, auch ohne neue Suche.
+    if (cache && cache.queries) {
+        const now = Date.now()
+        let expired = 0
+        for (const entryKey of Object.keys(cache.queries)) {
+            const entry = cache.queries[entryKey]
+            if (!entry || now - entry.ts >= constants/* DISH_IMAGE_CACHE_TTL_MS */.yd) {
+                delete cache.queries[entryKey]
+                expired++
+            }
+        }
+        if (expired > 0) {
+            try {
+                localStorage.setItem(constants.LS.DISH_IMAGE_CACHE, JSON.stringify(cache))
+                note('log', `Cache aufgeräumt — ${expired} abgelaufene Einträge entfernt`)
+            } catch (e) {
+                // Quota-Überschreitung — der nächste Schreibvorgang versucht es erneut.
+            }
+        }
+    }
     const entry = cache && cache.queries ? cache.queries[key] : null
     if (entry && Date.now() - entry.ts < constants/* DISH_IMAGE_CACHE_TTL_MS */.yd) {
         note('log', `Cache-Treffer für "${key}" — ${entry.images.length} Bilder (Quelle: ${entry.source})`)
@@ -6948,13 +8854,18 @@ async function fetchDishImages(query, lang, cancelSignal) {
 
     let result = null
 
-    // Stage 0: own Cloudflare Worker (server-side Google scrape — exact dish
-    // coverage without public proxies). Active only for a properly configured
-    // https URL; empty string or unreplaced placeholder disables the stage.
-    const workerBase = /^https:\/\//.test(constants/* DISH_IMAGE_WORKER_URL */.w3) ? constants/* DISH_IMAGE_WORKER_URL */.w3.replace(/\/+$/, '') : ''
+    // Stage 0: own Cloudflare Worker (server-side recipe-photo scrape — exact
+    // dish coverage without public proxies). Active only for a properly
+    // configured https URL; empty string or unreplaced placeholder disables
+    // the stage. window.DISH_IMAGE_WORKER_URL overrides the constant (used
+    // by tests and for debugging via the browser console).
+    const configuredWorkerUrl = (typeof window !== 'undefined' && window.DISH_IMAGE_WORKER_URL) || constants/* DISH_IMAGE_WORKER_URL */.w3
+    const workerBase = /^https:\/\//.test(configuredWorkerUrl) ? configuredWorkerUrl.replace(/\/+$/, '') : ''
     if (workerBase) {
         try {
-            const response = await fetch(`${workerBase}/?q=${encodeURIComponent(query)}&hl=${lang === 'en' ? 'en' : 'de'}`, { signal: attemptSignal() })
+            const workerUrl = `${workerBase}/?q=${encodeURIComponent(query)}&hl=${lang === 'en' ? 'en' : 'de'}` +
+                (queryDe ? `&qde=${encodeURIComponent(queryDe)}` : '')
+            const response = await fetch(workerUrl, { signal: attemptSignal() })
             if (response.ok) {
                 const data = await response.json()
                 const images = (data.images || [])
@@ -6962,9 +8873,9 @@ async function fetchDishImages(query, lang, cancelSignal) {
                     .slice(0, constants/* DISH_IMAGE_MAX_RESULTS */.v0)
                 note('log', `Worker lieferte ${images.length} Bilder`)
                 if (images.length >= 1) {
-                    writeDishImageCache(key, 'chefkoch', images)
-                    note('log', `fertig in ${Date.now() - startedAt}ms — ${images.length} Bilder (Quelle: Chefkoch via Worker)`)
-                    return { images, source: 'chefkoch' }
+                    writeDishImageCache(key, images[0] && images[0].source ? images[0].source : 'chefkoch', images)
+                    note('log', `fertig in ${Date.now() - startedAt}ms — ${images.length} Bilder (Quelle: ${images[0] && images[0].source ? images[0].source : 'chefkoch'} via Worker)`)
+                    return { images, source: images[0] && images[0].source ? images[0].source : 'chefkoch' }
                 }
             } else {
                 note('warn', `Worker antwortete HTTP ${response.status}`)
@@ -7084,12 +8995,10 @@ function writeDishImageCache(key, source, images) {
     localStorage.setItem(constants.LS.DISH_IMAGE_CACHE, JSON.stringify({ queries }))
 }
 
+// EXTERNAL MODULE: ./src/lang/segmenter.js + 5 modules
+var segmenter = __webpack_require__(220);
 // EXTERNAL MODULE: ./src/stats-tracker.js
 var stats_tracker = __webpack_require__(618);
-// EXTERNAL MODULE: ./src/lang/langModel.js
-var langModel = __webpack_require__(152);
-// EXTERNAL MODULE: ./src/lang/langModelSeed.js
-var langModelSeed = __webpack_require__(977);
 ;// ./src/ui_helpers.js
 
 
@@ -7101,8 +9010,6 @@ var langModelSeed = __webpack_require__(977);
 
 
 
-
-const heatmapLangModel = (0,langModel/* createLangModel */.C)(langModelSeed/* LANG_MODEL_SEED */.x);
 
 // Dish image search hover-dwell popup state (FR-125, event-flow spec)
 let dwellTimer = null;
@@ -7119,47 +9026,12 @@ function isDishImageModalClosed() {
 let dishImageModalOpen = false;
 let dishImageCurrentQuery = null;
 let dishImageCarouselIndex = 0;
+let dishImageCaptionPrefix = '';
 let dishImageIntervalId = null;
 let dishImageSearchAbort = null;
 let dishImageCloseTimer = null;
-let dishImageCseScriptInjected = false;
-let dishImageCseReady = false;
-let dishImageCsePendingQuery = null;
-let dishImageCseMode = false;
 
-const dishCseConfigured = () => Boolean(constants/* DISH_IMAGE_CSE_ID */.Xi) && !constants/* DISH_IMAGE_CSE_ID */.Xi.includes('{');
-
-function ensureDishImageCseScript() {
-    if (dishImageCseScriptInjected) return;
-    dishImageCseScriptInjected = true;
-    window.__gcse = window.__gcse || {};
-    window.__gcse.parsetags = 'explicit';
-    window.__gcse.callback = () => {
-        dishImageCseReady = true;
-        if (dishImageCsePendingQuery !== null) {
-            const pending = dishImageCsePendingQuery;
-            dishImageCsePendingQuery = null;
-            renderDishImageCse(pending);
-        }
-    };
-    const script = document.createElement('script');
-    script.src = `https://cse.google.com/cse.js?cx=${constants/* DISH_IMAGE_CSE_ID */.Xi}`;
-    script.async = true;
-    document.head.appendChild(script);
-}
-
-function renderDishImageCse(query) {
-    const body = document.getElementById('dish-image-body');
-    if (!body || !dishImageModalOpen || dishImageCurrentQuery !== query) return;
-    body.innerHTML = '<div id="dish-cse-results"></div>';
-    try {
-        google.search.cse.element.render({ div: 'dish-cse-results', tag: 'searchresults-only', gname: 'dish-cse', attributes: { enableImageSearch: 'true' } });
-    } catch (e) {
-        // Element already rendered for this gname — re-executing is enough.
-    }
-    const element = google.search.cse.element.getElement('dish-cse');
-    if (element) element.execute(query);
-}
+const DISH_SOURCE_LABEL_KEYS = { wikipedia: 'dishImageSourceWikipedia', commons: 'dishImageSourceCommons', chefkoch: 'dishImageSourceChefkoch', kochbar: 'dishImageSourceKochbar', eatsmarter: 'dishImageSourceEatsmarter', openverse: 'dishImageSourceOpenverse' };
 
 function startDishImageAdvance() {
     stopDishImageAdvance();
@@ -7175,9 +9047,7 @@ function stopDishImageAdvance() {
 }
 
 function scheduleDishImagePopoverClose(delay) {
-    // CSE mode keeps the popover open: the interactive Google iframe swallows
-    // pointer events, so mouse-out auto-close would close it immediately.
-    if (dishImageCseMode || isDishImageModalClosed()) return;
+    if (isDishImageModalClosed()) return;
     clearTimeout(dishImageCloseTimer);
     dishImageCloseTimer = setTimeout(() => {
         dishImageCloseTimer = null;
@@ -7208,6 +9078,14 @@ function showDishImageSlide(index) {
     dishImageCarouselIndex = ((index % slides.length) + slides.length) % slides.length;
     slides.forEach((slide, i) => slide.classList.toggle('active', i === dishImageCarouselIndex));
     Array.from(carousel.querySelectorAll('.dish-image-dot')).forEach((dot, i) => dot.classList.toggle('active', i === dishImageCarouselIndex));
+    const captionText = document.getElementById('dish-image-caption-text');
+    const activeImg = slides[dishImageCarouselIndex].querySelector('img');
+    if (captionText && activeImg) {
+        const title = (activeImg.dataset && activeImg.dataset.title) ? activeImg.dataset.title : dishImageCurrentQuery;
+        const sourceKey = (activeImg.dataset && activeImg.dataset.source) || '';
+        const sourceLabelNow = (sourceKey && DISH_SOURCE_LABEL_KEYS[sourceKey]) ? (0,i18n.t)(DISH_SOURCE_LABEL_KEYS[sourceKey]) : dishImageCaptionPrefix;
+        captionText.textContent = `${sourceLabelNow} — ${title}`;
+    }
 }
 
 /**
@@ -7216,7 +9094,7 @@ function showDishImageSlide(index) {
  * @param {string} query Sanitized dish query
  * @param {HTMLElement} [linkEl] Triggering anchor — the popover is positioned next to it
  */
-function openDishImageModal(query, linkEl) {
+function openDishImageModal(query, linkEl, queryDe) {
     const popover = document.getElementById('dish-image-popover');
     if (!popover) return;
     if (dishImageSearchAbort) dishImageSearchAbort.abort();
@@ -7242,25 +9120,10 @@ function openDishImageModal(query, linkEl) {
         popover.style.top = Math.round(top) + 'px';
     }
     document.getElementById('dish-image-title').textContent = query;
-
-    const cseElementApi = window.google && window.google.search && window.google.search.cse && window.google.search.cse.element;
-    dishImageCseMode = Boolean(cseElementApi || dishCseConfigured());
+    document.getElementById('dish-image-body').innerHTML = '<div class="skeleton dish-image-skeleton"></div>'.repeat(2) + `<p class="dish-image-loading-text">${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageLoading'))}</p>`;
     stats_tracker/* tracker */.F.increment('dish_image_popup');
 
-    if (dishImageCseMode) {
-        if (cseElementApi) {
-            renderDishImageCse(query);
-        } else {
-            ensureDishImageCseScript();
-            dishImageCsePendingQuery = query;
-            document.getElementById('dish-image-body').innerHTML = `<p class="dish-image-loading-text">${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageLoading'))}</p>`;
-        }
-        return;
-    }
-
-    document.getElementById('dish-image-body').innerHTML = '<div class="skeleton dish-image-skeleton"></div>'.repeat(2) + `<p class="dish-image-loading-text">${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageLoading'))}</p>`;
-
-    fetchDishImages(query, undefined, dishImageSearchAbort.signal).then(result => {
+    fetchDishImages(query, undefined, dishImageSearchAbort.signal, queryDe).then(result => {
         // Stale-response guard: ignore results after query change or close.
         if (!dishImageModalOpen || dishImageCurrentQuery !== query) return;
         if (result.source === null) renderDishImageError(query, false);
@@ -7283,13 +9146,16 @@ function renderDishImageCarousel(query, result) {
     if (!body) return;
     stopDishImageAdvance();
 
-    const sourceLabel = (0,i18n.t)({ wikipedia: 'dishImageSourceWikipedia', commons: 'dishImageSourceCommons', chefkoch: 'dishImageSourceChefkoch', openverse: 'dishImageSourceOpenverse' }[result.source] || 'dishImageSourceGoogle');
+    const sourceLabel = (0,i18n.t)(DISH_SOURCE_LABEL_KEYS[result.source] || 'dishImageSourceGoogle');
     const slidesHtml = result.images.map(img => {
         const attribution = (0,utils/* escapeHtml */.ZD)([img.creator, img.license].filter(Boolean).join(' — '));
-        return `<div class="dish-image-slide"><img src="${(0,utils/* escapeHtml */.ZD)(img.url)}" alt="" loading="lazy" referrerpolicy="no-referrer" title="${attribution}"></div>`;
+        const slideTitle = (0,utils/* escapeHtml */.ZD)(img.title || img.creator || '');
+        const slideSource = (0,utils/* escapeHtml */.ZD)(img.source || result.source || '');
+        return `<div class="dish-image-slide"><img src="${(0,utils/* escapeHtml */.ZD)(img.url)}" alt="" loading="lazy" referrerpolicy="no-referrer" title="${attribution}" data-title="${slideTitle}" data-source="${slideSource}"></div>`;
     }).join('');
 
-    body.innerHTML = `<div class="dish-image-carousel"><div class="dish-image-track">${slidesHtml}</div><button type="button" class="icon-btn dish-image-nav dish-image-prev" aria-label="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImagePrev'))}" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImagePrev'))}"><span class="material-icons-round">chevron_left</span></button><button type="button" class="icon-btn dish-image-nav dish-image-next" aria-label="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageNext'))}" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageNext'))}"><span class="material-icons-round">chevron_right</span></button><div class="dish-image-dots"></div></div><p class="dish-image-caption">${(0,utils/* escapeHtml */.ZD)(sourceLabel)} — ${(0,utils/* escapeHtml */.ZD)(query)} <a href="${(0,utils/* escapeHtml */.ZD)(buildGoogleImageUrl(query))}" target="_blank" rel="noopener noreferrer" class="dish-image-google-link">${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageOpenInGoogle'))}</a></p>`;
+    body.innerHTML = `<div class="dish-image-carousel"><div class="dish-image-track">${slidesHtml}</div><button type="button" class="icon-btn dish-image-nav dish-image-prev" aria-label="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImagePrev'))}" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImagePrev'))}"><span class="material-icons-round">chevron_left</span></button><button type="button" class="icon-btn dish-image-nav dish-image-next" aria-label="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageNext'))}" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageNext'))}"><span class="material-icons-round">chevron_right</span></button><div class="dish-image-dots"></div></div><p class="dish-image-caption"><span id="dish-image-caption-text">${(0,utils/* escapeHtml */.ZD)(sourceLabel)} — ${(0,utils/* escapeHtml */.ZD)(query)}</span> <a href="${(0,utils/* escapeHtml */.ZD)(buildGoogleImageUrl(query))}" target="_blank" rel="noopener noreferrer" class="dish-image-google-link">${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageOpenInGoogle'))}</a></p>`;
+    dishImageCaptionPrefix = sourceLabel;
 
     const carousel = body.querySelector('.dish-image-carousel');
     const dotsEl = carousel.querySelector('.dish-image-dots');
@@ -7624,17 +9490,18 @@ function createDayCard(day) {
     const todayDateStr = new Date().toISOString().split('T')[0];
     const isToday = day.date === todayDateStr;
 
+    // Keep the API's menu order (stable sort, comparator returns 0 for ties);
+    // only today floats already-ordered items to the top.
     const sortedItems = [...day.items].sort((a, b) => {
-        if (isToday) {
-            const aId = a.articleId || parseInt(a.id.split('_')[1]);
-            const bId = b.articleId || parseInt(b.id.split('_')[1]);
-            const aOrdered = state/* orderMap */.L.has(`${day.date}_${aId}`);
-            const bOrdered = state/* orderMap */.L.has(`${day.date}_${bId}`);
+        if (!isToday) return 0;
+        const aId = a.articleId || parseInt(a.id.split('_')[1]);
+        const bId = b.articleId || parseInt(b.id.split('_')[1]);
+        const aOrdered = state/* orderMap */.L.has(`${day.date}_${aId}`);
+        const bOrdered = state/* orderMap */.L.has(`${day.date}_${bId}`);
 
-            if (aOrdered && !bOrdered) return -1;
-            if (!aOrdered && bOrdered) return 1;
-        }
-        return a.name.localeCompare(b.name);
+        if (aOrdered && !bOrdered) return -1;
+        if (!aOrdered && bOrdered) return 1;
+        return 0;
     });
 
     sortedItems.forEach(item => {
@@ -7686,9 +9553,9 @@ function createDayCard(day) {
         }
 
         let heatmapHtml = '';
-        if (dm && lbl !== 'high') {
+        if (dm && lbl !== 'high' && lbl !== 'template') {
             const descText = item.description || '';
-            const affinities = heatmapLangModel.scoreCharAffinities(descText);
+            const affinities = (0,segmenter/* charAffinities */.L)(descText);
             const chars = affinities.map(({char, affinity}) => {
                 const hue = affinity > 0 ? 210 : 0;
                 const saturation = Math.round(Math.min(80, Math.abs(affinity) * 80));
@@ -7754,26 +9621,57 @@ function createDayCard(day) {
 
         const localized = (0,utils/* getLocalizedText */.PC)(item.description, split);
         const mainCourse = getMainCourseLine(split, state/* langMode */.Kl);
+        const mainCourseDe = getMainCourseLine(split, 'de');
         const dishQuery = mainCourse ? sanitizeDishQuery(mainCourse.text) : null;
+        const dishQueryDe = mainCourseDe ? sanitizeDishQuery(mainCourseDe.text) : dishQuery;
         let descHtml = (0,utils/* escapeHtml */.ZD)(localized);
         if (dishQuery !== null) {
             const rawLines = localized.split('\n');
-            const nonEmptyCount = rawLines.map(s => s.trim()).filter(Boolean).length;
-            const mainIdx = nonEmptyCount >= 2 ? 1 : 0;
+            const menuLabel = split && split.menuLabel ? split.menuLabel : '';
+            // The menu label line renders as a plain text line but is not a
+            // course: counting it would shift the image link onto the soup.
+            // getCourseLines skips the label, so mainIdx always points at the
+            // second course line of the split.
+            const courseLines = getCourseLines(split, state/* langMode */.Kl);
+            const mainIdx = courseLines.length >= 2 ? 1 : 0;
             let seen = 0;
             descHtml = rawLines.map(line => {
-                if (line.trim()) {
+                const trimmed = line.trim();
+                if (trimmed && trimmed !== menuLabel) {
                     const isMain = seen === mainIdx;
                     seen++;
                     if (isMain) {
-                        return `<a href="${buildGoogleImageUrl(dishQuery)}" target="_blank" rel="noopener noreferrer" class="dish-image-link" data-dish-query="${(0,utils/* escapeHtml */.ZD)(dishQuery)}" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageLinkTooltip'))}">${(0,utils/* escapeHtml */.ZD)(mainCourse.text)}</a>`;
+                        return `<a href="${buildGoogleImageUrl(dishQuery)}" target="_blank" rel="noopener noreferrer" class="dish-image-link" data-dish-query="${(0,utils/* escapeHtml */.ZD)(dishQuery)}" data-dish-query-de="${(0,utils/* escapeHtml */.ZD)(dishQueryDe || dishQuery)}" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('dishImageLinkTooltip'))}">${(0,utils/* escapeHtml */.ZD)(mainCourse.text)}</a>`;
                     }
                 }
                 return (0,utils/* escapeHtml */.ZD)(line);
             }).join('\n');
         }
 
-        itemEl.innerHTML = `<div class="item-header"><span class="item-name">${(0,utils/* escapeHtml */.ZD)(item.name)}</span><span class="item-price">${item.price.toFixed(2)} €</span></div><div class="item-status-row">${orderedBadge}${cancelButton}${orderButton}${flagButton}<div class="badges">${statusBadge}</div></div>${tagsHtml}<div class="item-desc-wrap"><p class="item-desc"${dTitle}>${descHtml} ${cBadge}</p>${heatmapHtml}</div>`;
+        const rawDesc = item.description || '';
+        let splitFeedbackButton = '';
+        if (rawDesc.trim()) {
+            splitFeedbackButton = ` <button type="button" class="icon-btn btn-split-feedback" aria-label="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('reportSplit'))}" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('reportSplitTooltip'))}"><span class="material-icons-round" aria-hidden="true">bug_report</span></button>`;
+        }
+
+        itemEl.innerHTML = `<div class="item-header"><span class="item-name">${(0,utils/* escapeHtml */.ZD)(item.name)}</span><span class="item-price">${item.price.toFixed(2)} €</span></div><div class="item-status-row">${orderedBadge}${cancelButton}${orderButton}${flagButton}<div class="badges">${statusBadge}</div></div>${tagsHtml}<div class="item-desc-wrap"><p class="item-desc"${dTitle}>${descHtml} ${cBadge}${splitFeedbackButton}</p>${heatmapHtml}</div>`;
+
+        const feedbackBtn = itemEl.querySelector('.btn-split-feedback');
+        if (feedbackBtn) {
+            feedbackBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                stats_tracker/* tracker */.F.increment('split_feedback_open');
+                window.open((0,utils/* buildSplitFeedbackUrl */.RF)({
+                    repo: constants/* GITHUB_REPO */.Dy,
+                    raw: rawDesc,
+                    de: split.de,
+                    en: split.en,
+                    confidence: split.confidence,
+                    label: split.label,
+                    version: constants/* CLIENT_VERSION */.fZ
+                }), '_blank', 'noopener');
+            });
+        }
 
         const orderBtn = itemEl.querySelector('.btn-order');
         if (orderBtn) {
@@ -7803,13 +9701,14 @@ function createDayCard(day) {
             flagBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 const btn = e.currentTarget;
-                (0,actions/* toggleFlag */.PQ)(btn.dataset.date, parseInt(btn.dataset.article), btn.dataset.name, btn.dataset.cutoff);
+                (0,menu_session/* setFlag */.lA)(btn.dataset.date, parseInt(btn.dataset.article), btn.dataset.name, btn.dataset.cutoff);
             });
         }
 
         const dishLink = itemEl.querySelector('.dish-image-link');
         if (dishLink) {
             const linkQuery = dishLink.dataset.dishQuery;
+            const linkQueryDe = dishLink.dataset.dishQueryDe || linkQuery;
             dishLink.addEventListener('click', (e) => {
                 e.stopPropagation();
                 stats_tracker/* tracker */.F.increment('dish_image_tab');
@@ -7823,7 +9722,7 @@ function createDayCard(day) {
                 clearTimeout(dwellTimer);
                 dwellTimer = setTimeout(() => {
                     dwellTimer = null;
-                    if (dishLink.isConnected && isDishImageModalClosed()) openDishImageModal(linkQuery, dishLink);
+                    if (dishLink.isConnected && isDishImageModalClosed()) openDishImageModal(linkQuery, dishLink, linkQueryDe);
                 }, constants/* DISH_IMAGE_HOVER_MS */.Rr);
             });
             const cancelDishDwell = () => {
@@ -7843,13 +9742,27 @@ function createDayCard(day) {
     return card;
 }
 
+/** Tag names that exist as GitHub Releases (used to badge released versions in dev mode). */
+async function fetchReleaseTagSet() {
+    try {
+        const resp = await fetch(`${constants/* GITHUB_API */.pe}/releases?per_page=100`, { headers: (0,api/* githubHeaders */.O)() });
+        if (!resp.ok) return new Set();
+        const data = await resp.json();
+        return new Set(data.map(entry => entry.tag_name));
+    } catch (e) {
+        console.warn('[Kantine] Release-Check fehlgeschlagen:', e);
+        return new Set();
+    }
+}
+
 async function fetchVersions(devMode) {
     const endpoint = devMode
         ? `${constants/* GITHUB_API */.pe}/tags?per_page=20`
         : `${constants/* GITHUB_API */.pe}/releases?per_page=20`;
 
-    // Send stored ETag (if any) for conditional request — GitHub returns 304 at no rate-limit cost
-    const storedEtag = localStorage.getItem(constants.LS.VERSION_ETAG);
+    // Send stored ETag (if any) for conditional request — GitHub returns 304 at no rate-limit cost.
+    // Dev mode skips it: release membership can change while the tag list stays the same.
+    const storedEtag = devMode ? null : localStorage.getItem(constants.LS.VERSION_ETAG);
     const resp = await fetch(endpoint, { headers: (0,api/* githubHeaders */.O)(storedEtag) });
 
     // 304 Not Modified — content unchanged, skip processing
@@ -7863,10 +9776,13 @@ async function fetchVersions(devMode) {
     }
 
     // Persist new ETag for next conditional request
-    const newEtag = resp.headers.get('ETag');
-    if (newEtag) localStorage.setItem(constants.LS.VERSION_ETAG, newEtag);
+    if (!devMode) {
+        const newEtag = resp.headers.get('ETag');
+        if (newEtag) localStorage.setItem(constants.LS.VERSION_ETAG, newEtag);
+    }
 
     const data = await resp.json();
+    const releaseTags = devMode ? await fetchReleaseTagSet() : null;
 
     return data.map(item => {
         const tag = devMode ? item.name : item.tag_name;
@@ -7877,7 +9793,8 @@ async function fetchVersions(devMode) {
             rawUrl: `${constants/* RAW_INSTALLER_BASE */.IY}/${tag}/dist/install.html`,
             // GitHub file browser URL: opened directly in new tab
             githubUrl: `${constants/* GITHUB_FILE_BASE */.fK}/${tag}/dist/install.html`,
-            body: item.body || ''
+            body: item.body || '',
+            isRelease: devMode ? releaseTags.has(tag) : true
         };
     });
 }
@@ -8040,7 +9957,7 @@ function openVersionMenu() {
         const dm = devToggle.checked;
         container.innerHTML = '<p style="color:var(--text-secondary);">Lade Versionen...</p>';
 
-        function renderVersionsList(versions) {
+        function renderVersionsList(versions, devMode) {
             if (!versions || !versions.length) {
                 container.innerHTML = '<p style="color:var(--text-secondary);">Keine Versionen gefunden.</p>';
                 return;
@@ -8059,9 +9976,14 @@ function openVersionMenu() {
                 if (isCurrent) badge = '<span class="badge-current">✓ Installiert</span>';
                 else if (isNew) badge = '<span class="badge-new">⬆ Neu!</span>';
 
+                const releaseBadge = (devMode && v.isRelease)
+                    ? `<span class="badge-release" title="${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('releaseBadgeTooltip'))}">${(0,utils/* escapeHtml */.ZD)((0,i18n.t)('releaseBadge'))}</span>`
+                    : '';
+
                 li.innerHTML = `
                     <div class="version-info">
                         <strong>${(0,utils/* escapeHtml */.ZD)(v.tag)}</strong>
+                        ${releaseBadge}
                         ${badge}
                     </div>
                     <div class="version-actions">
@@ -8097,7 +10019,7 @@ function openVersionMenu() {
             }
 
             if (cached && cached.devMode === dm && cached.versions) {
-                renderVersionsList(cached.versions);
+                renderVersionsList(cached.versions, dm);
             }
 
             const liveVersions = await fetchVersions(dm);
@@ -8109,7 +10031,7 @@ function openVersionMenu() {
                     localStorage.setItem(constants.LS.VERSION_CACHE, JSON.stringify({
                         timestamp: Date.now(), devMode: dm, versions: liveVersions
                     }));
-                    renderVersionsList(liveVersions);
+                    renderVersionsList(liveVersions, dm);
                 }
             }
 
@@ -8368,895 +10290,23 @@ function updateAlarmBell() {
 
 /***/ },
 
-/***/ 801
+/***/ 413
 (__unused_webpack_module, __webpack_exports__, __webpack_require__) {
 
-
-// EXPORTS
-__webpack_require__.d(__webpack_exports__, {
-  sg: () => (/* binding */ debounce),
-  ZD: () => (/* binding */ escapeHtml),
-  sn: () => (/* binding */ getISOWeek),
-  PC: () => (/* binding */ getLocalizedText),
-  gs: () => (/* binding */ getRelativeTime),
-  Ao: () => (/* binding */ getWeekYear),
-  U4: () => (/* binding */ isNewer),
-  dk: () => (/* reexport */ splitLanguage),
-  FS: () => (/* binding */ translateDay)
-});
-
-// EXTERNAL MODULE: ./src/state.js
-var state = __webpack_require__(901);
-;// ./src/lang/normalize.js
-function isValidAllergen(content) {
-    if (typeof content !== 'string' || !content) return false;
-    return /^[A-Z](\s*,?\s*[A-Z])*$/.test(content.trim());
-}
-
-function normalize(text) {
-    let modifiedText = text;
-    let notes = [];
-
-    // 1. Repair allergen-internal slashes: (A/F/N) -> (AFN)
-    modifiedText = modifiedText.replace(/\(([A-Z](?:\/[A-Z])+)\)/g, (match, p1) => {
-        return '(' + p1.replace(/\//g, '') + ')';
-    });
-
-    // 2. Repair slash-before-allergen: /ACLM) -> (ACLM)
-    modifiedText = modifiedText.replace(/\/([A-Z]{1,8})\)/g, '($1)');
-
-    // 4. Detect and park notes (doing it before step 3 to use the 6 spaces rule)
-    
-    // Pass 1: Extract "Achtung Änderung" specifically as requested
-    const aaRegex = /Achtung Änderung/gi;
-    const aaMatches = modifiedText.match(aaRegex);
-    if (aaMatches) {
-        aaMatches.forEach(m => {
-            notes.push(m.trim());
-            modifiedText = modifiedText.replace(m, ' ');
-        });
-    }
-
-    // Pass 2: Detect based on combinations
-    let parts = modifiedText.split(/ {6,}/);
-    if (parts.length > 1) {
-        let lastPart = parts[parts.length - 1];
-        let hasA = /!!!|!{3,}/.test(lastPart);
-        let hasB = /[A-ZÄÖÜ]{6,}/.test(lastPart);
-        let hasC = /ACHTUNG|Achtung|Änderung|ABHOLUNG|WERKSRESTAURANT/i.test(lastPart);
-        let hasD = !lastPart.includes(' / ') && !isValidAllergen(lastPart.replace(/[()]/g, ''));
-        
-        if ((hasA && hasB) || (hasA && hasC) || (hasB && hasC) || (hasD && hasC)) {
-            notes.push(lastPart.trim());
-            modifiedText = modifiedText.substring(0, modifiedText.lastIndexOf(lastPart)).trim();
-        }
-    } else {
-        let exclIndex = modifiedText.indexOf('!!!');
-        if (exclIndex !== -1) {
-            let lastPart = modifiedText.substring(exclIndex);
-            let hasA = true;
-            let hasB = /[A-ZÄÖÜ]{6,}/.test(lastPart);
-            let hasC = /ACHTUNG|Achtung|Änderung|ABHOLUNG|WERKSRESTAURANT/i.test(lastPart);
-            let hasD = false;
-            
-            if ((hasA && hasB) || (hasA && hasC) || (hasB && hasC) || (hasD && hasC)) {
-                notes.push(lastPart.trim());
-                modifiedText = modifiedText.substring(0, exclIndex).trim();
-            }
-        }
-    }
-
-    // 3. Collapse whitespace
-    modifiedText = modifiedText.replace(/\s{2,}/g, ' ').trim();
-
-    return {
-        text: modifiedText,
-        notes: notes
-    };
-}
-;// ./src/lang/templates.js
-// @ts-check
-
-const TEMPLATES = [
-  {
-    test: (t) => /^Suppe\s*\/\s*Soup\s+Salat\s*\/\s*Salad\s+Dessert$/i.test(String(t).trim()),
-    result: {
-      de: '• Suppe\n• Salat\n• Dessert',
-      en: '• Soup\n• Salad\n• Dessert',
-      raw: '• Suppe / Soup\n• Salat / Salad\n• Dessert',
-      label: 'template',
-      confidence: 1.0,
-      subScores: { anchor: 1, purity: 1, course: 1, coverage: 1 },
-      notes: [],
-    },
-  },
-  {
-    test: (t) => /^Suppe\s*\/\s*Soup\s+Salat\s*\/\s*Salad\s*\/\s*Dessert$/i.test(String(t).trim()),
-    result: {
-      de: '• Suppe\n• Salat\n• Dessert',
-      en: '• Soup\n• Salad\n• Dessert',
-      raw: '• Suppe / Soup\n• Salat / Salad\n• Dessert',
-      label: 'template',
-      confidence: 1.0,
-      subScores: { anchor: 1, purity: 1, course: 1, coverage: 1 },
-      notes: [],
-    },
-  },
-  {
-    test: (t) => /^Suppr\s*\/\s*Soup\s+Salat\s*\/\s*Salad\s+Dessert$/i.test(String(t).trim()),
-    result: {
-      de: '• Suppe\n• Salat\n• Dessert',
-      en: '• Soup\n• Salad\n• Dessert',
-      raw: '• Suppe / Soup\n• Salat / Salad\n• Dessert',
-      label: 'template',
-      confidence: 1.0,
-      subScores: { anchor: 1, purity: 1, course: 1, coverage: 1 },
-      notes: [],
-    },
-  },
-];
-
-function matchTemplate(normalizedText) {
-  if (typeof normalizedText !== 'string' || !normalizedText) return null;
-
-  for (const tpl of TEMPLATES) {
-    if (tpl.test(normalizedText)) return tpl.result;
-  }
-
-  return null;
-}
-
-;// ./src/lang/segment.js
-function segment_isValidAllergen(content) {
-  if (typeof content !== 'string' || !content) return false;
-  return /^[A-Z](\s*,?\s*[A-Z])*$/.test(content.trim());
-}
-
-/**
- * Segments a normalized menu text into separate course objects.
- * 
- * @param {string} normalizedText 
- * @returns {Array<{de: string, en: string, allergen: string, mono: boolean, anchored: boolean}>}
- */
-function segment(normalizedText) {
-  if (!normalizedText || typeof normalizedText !== 'string') {
-    return [];
-  }
-
-  const courses = [];
-  const parenRegex = /\(([^()]+)\)\s*(?!\s*\/)/g;
-  let match;
-  let lastScanIndex = 0;
-
-  while ((match = parenRegex.exec(normalizedText)) !== null) {
-    const content = match[1];
-    if (segment_isValidAllergen(content)) {
-      // End of this course segment is at the end of the matched parenthesis
-      const segmentEndIndex = match.index + match[0].length;
-      let segmentText = normalizedText.substring(lastScanIndex, segmentEndIndex);
-      
-      courses.push(processSegment(segmentText, content, true));
-      lastScanIndex = segmentEndIndex;
-    }
-  }
-
-  // Any remaining text after the last valid allergen is an unanchored segment
-  if (lastScanIndex < normalizedText.length) {
-    const remainingText = normalizedText.substring(lastScanIndex).trim();
-    if (remainingText) {
-      courses.push(processSegment(remainingText, "", false));
-    }
-  }
-
-  return courses;
-}
-
-function processSegment(segmentText, allergen, anchored) {
-  // 1. Strip the allergen code from the end of the segment text if it exists
-  let textWithoutAllergen = segmentText;
-  if (allergen) {
-    const suffix = `(${allergen})`;
-    if (textWithoutAllergen.endsWith(suffix)) {
-      textWithoutAllergen = textWithoutAllergen.substring(0, textWithoutAllergen.length - suffix.length);
-    } else {
-      // In case of whitespace before the parenthesis in the raw segment
-      const lastParenIndex = textWithoutAllergen.lastIndexOf(`(${allergen})`);
-      if (lastParenIndex !== -1) {
-        textWithoutAllergen = textWithoutAllergen.substring(0, lastParenIndex);
-      }
-    }
-  }
-  textWithoutAllergen = textWithoutAllergen.trim();
-
-  // 2. Split DE|EN at the FIRST slash that is NOT inside parentheses
-  //    (skips slashes in e.g. "(Schwein/Rind)" or "(pork/beef)")
-  let de, en, mono;
-  let slashIdx = -1;
-  let parenDepth = 0;
-  for (let i = 0; i < textWithoutAllergen.length; i++) {
-    const ch = textWithoutAllergen[i];
-    if (ch === '(') parenDepth++;
-    else if (ch === ')') parenDepth--;
-    else if (ch === '/' && parenDepth === 0) { slashIdx = i; break; }
-  }
-  if (slashIdx === -1 && parenDepth > 0) {
-    const openIdx = textWithoutAllergen.indexOf('(');
-    parenDepth = 0;
-    for (let i = 0; i < textWithoutAllergen.length; i++) {
-      const ch = textWithoutAllergen[i];
-      if (i === openIdx) continue;
-      if (ch === '(') parenDepth++;
-      else if (ch === ')') parenDepth--;
-      else if (ch === '/' && parenDepth === 0) { slashIdx = i; break; }
-    }
-  }
-  if (slashIdx !== -1) {
-    // Expand to surrounding whitespace (equivalent to the old /\s*\/\s*/ match)
-    let left = slashIdx;
-    let right = slashIdx + 1;
-    while (left > 0 && textWithoutAllergen[left - 1] === ' ') left--;
-    while (right < textWithoutAllergen.length && textWithoutAllergen[right] === ' ') right++;
-    de = textWithoutAllergen.substring(0, left).trim();
-    en = textWithoutAllergen.substring(right).trim();
-    mono = false;
-  } else {
-    de = textWithoutAllergen;
-    en = textWithoutAllergen;
-    mono = true;
-  }
-
-  // 3. Re-attach allergen if it exists and not already present
-  if (allergen) {
-    const aSuffix = ` (${allergen})`;
-    de = de.includes(`(${allergen})`) ? de : `${de}${aSuffix}`;
-    en = en.includes(`(${allergen})`) ? en : `${en}${aSuffix}`;
-  }
-
-  return {
-    de,
-    en,
-    allergen,
-    mono,
-    anchored
-  };
-}
-
-;// ./src/lang/boundary.js
-function resolveBoundary(fragment, langModel) {
-    const MIN_BOUNDARY_CONFIDENCE = 1.5;
-    const MIN_LEFT_ENGLISH = 1.0;
-    
-    // Handle empty fragment
-    if (!fragment || fragment.trim() === '') {
-        return { enPart: '', deCut: '' };
-    }
-
-    const words = fragment.trim().split(/\s+/);
-    
-    if (words.length < 2) {
-        return { enPart: fragment, deCut: '' };
-    }
-
-    let bestK = -1;
-    let maxScore = -9999;
-
-    for (let k = 1; k < words.length; k++) {
-        const leftWords = words.slice(0, k);
-        const rightWords = words.slice(k);
-
-        const leftText = leftWords.join(' ');
-        const rightText = rightWords.join(' ');
-
-        const leftScore = langModel.scoreLang(leftText);
-        const rightScore = langModel.scoreLang(rightText);
-
-        const leftLooksEnglish = leftScore < -MIN_LEFT_ENGLISH;
-        const rightLooksGerman = rightScore > 0;
-
-        const boundaryScore = (-leftScore) + rightScore;
-
-        if (leftLooksEnglish && rightLooksGerman && boundaryScore > maxScore) {
-            maxScore = boundaryScore;
-            bestK = k;
-        }
-    }
-
-    if (bestK !== -1 && maxScore > MIN_BOUNDARY_CONFIDENCE) {
-        return {
-            enPart: words.slice(0, bestK).join(' '),
-            deCut: words.slice(bestK).join(' ')
-        };
-    }
-
-    return { enPart: fragment, deCut: '' };
-}
-
-// EXTERNAL MODULE: ./src/lang/loanwords.js
-var loanwords = __webpack_require__(830);
-;// ./src/lang/dishes.js
-
-
-// Split a reconstructed bilingual segment "DE1 / EN1 DE2 / EN2 ..." into individual
-// dishes. The separator-slash count is the structural skeleton (every bilingual dish
-// is "German / English"); allergens are optional anchors handled by the caller.
-//
-// Each returned dish = { de, en, mono }. The caller (splitter.js) reattaches the
-// allergen to the LAST dish and assigns the `anchored` flag.
-function splitDishes(text, langModel) {
-    const t = String(text || '').replace(/\s*\/\s*/g, ' / ').replace(/\s+/g, ' ').trim();
-    if (!t) return [];
-
-    const tokens = t.split(' ');
-    const slashIdxs = [];
-    for (let i = 0; i < tokens.length; i++) {
-        if (tokens[i] === '/') slashIdxs.push(i);
-    }
-
-    // No slash -> a single mono dish (e.g. "Vanillapudding").
-    if (slashIdxs.length === 0) {
-        return [{ de: t, en: t, mono: true }];
-    }
-
-    // Exactly one slash -> a single bilingual dish.
-    if (slashIdxs.length === 1) {
-        const si = slashIdxs[0];
-        const de = tokens.slice(0, si).join(' ').trim();
-        const en = tokens.slice(si + 1).join(' ').trim();
-        if (!de || !en) {
-            const solo = de || en;
-            return [{ de: solo, en: solo, mono: true }];
-        }
-        return [{ de, en, mono: false }];
-    }
-
-    // Two or more slashes -> peel the first dish, recurse on the remainder.
-    // Structure between the first two slashes is "EN_1 ... DE_2"; the EN_1 -> DE_2
-    // boundary is resolved via the multi-signal detector below.
-    const s1 = slashIdxs[0];
-    const s2 = slashIdxs[1];
-    const de1 = tokens.slice(0, s1).join(' ').trim();
-    const mid = tokens.slice(s1 + 1, s2); // EN_1 ... DE_2
-    const k = findDishBoundary(mid, langModel);
-    const en1 = mid.slice(0, k).join(' ').trim();
-    const de2 = mid.slice(k).join(' ').trim();
-    const tail = tokens.slice(s2 + 1).join(' ').trim();
-
-    const first = { de: de1, en: en1 || de1, mono: false };
-    const remainder = (de2 ? de2 + ' / ' : '/ ') + tail;
-    return [first, ...splitDishes(remainder, langModel)];
-}
-
-// Continuous language evidence per token: the trigram model's signed score
-// (positive = German, negative = English). Loanwords are neutral — they occur
-// on both sides ("Kichererbsencurry" vs "chickpea curry").
-// Capitalization is NOT used as evidence here: English dish text in the source
-// data capitalizes freely ("Indian: Mix Sabji", "Vegetables"), so a hard
-// "capital => German" rule drowns the model signal. It only breaks ties.
-function findDishBoundary(midTokens, langModel) {
-    const n = midTokens.length;
-    if (n <= 1) return n;
-
-    const EPS = 1e-9;
-    const scores = midTokens.map(t => (0,loanwords/* isLoanword */.n)(t) ? 0 : langModel.scoreLang(t));
-
-    let bestK = 1;
-    let bestPenalty = Infinity;
-    let bestCap = -1;
-
-    for (let k = 1; k < n; k++) {
-        // Left of the boundary should be English, right should be German:
-        // penalize German evidence left + English evidence right.
-        let penalty = 0;
-        for (let i = 0; i < k; i++) if (scores[i] > 0) penalty += scores[i];
-        for (let i = k; i < n; i++) if (scores[i] < 0) penalty -= scores[i];
-
-        const cap = /^[A-ZÄÖÜ]/.test(midTokens[k]) ? 1 : 0;
-
-        if (penalty < bestPenalty - EPS || (Math.abs(penalty - bestPenalty) <= EPS && cap > bestCap)) {
-            bestPenalty = penalty;
-            bestCap = cap;
-            bestK = k;
-        }
-    }
-
-    return bestK;
-}
-
-;// ./src/lang/score.js
-
-
-const WEIGHT_ANCHOR = 0.35;
-const WEIGHT_PURITY = 0.30;
-const WEIGHT_COURSE = 0.20;
-const WEIGHT_COVERAGE = 0.15;
-
-const THRESHOLD_HIGH = 0.80;
-const THRESHOLD_MEDIUM = 0.55;
-
-function tokenize(text) {
-  return (text || '').toLowerCase().match(/[a-zäöüß]{2,}/g) || [];
-}
-
-function countGermanIntrusionsInEnglish(enClean) {
-  const tokens = enClean.split(/\s+/);
-  let count = 0;
-  for (let i = 1; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (!/^[A-ZÄÖÜ]/.test(tok)) continue;
-    const word = tok.toLowerCase().replace(/[^a-zäöüß]/g, '');
-    if (word.length < 3 || (0,loanwords/* isLoanword */.n)(tok)) continue;
-    count++;
-  }
-  return count;
-}
-
-function hasSeparatorSlash(text) {
-  return (text || '').replace(/\([^)]*\)/g, '').indexOf('/') !== -1;
-}
-
-function scoreSplit({ courses, notes, raw, langModel }) {
-  // anchor score
-  const anchoredCount = courses.filter(c => c.anchored).length;
-  const anchor = anchoredCount / Math.max(courses.length, 1);
-
-  // purity score
-  let puritySum = 0;
-  let purityCount = 0;
-  for (const course of courses) {
-    if (!course.mono) {
-      const deClean = (course.de || '').replace(/\([^)]*\)/g, '').trim();
-      const enClean = (course.en || '').replace(/\([^)]*\)/g, '').trim();
-      
-      const deScoreLang = langModel.scoreLang(deClean);
-      const enScoreLang = langModel.scoreLang(enClean);
-      
-      const de_purity = Math.max(0, deScoreLang) / (Math.abs(deScoreLang) + 1);
-      let en_purity = Math.max(0, -enScoreLang) / (Math.abs(enScoreLang) + 1);
-      if (countGermanIntrusionsInEnglish(enClean) > 0) {
-        en_purity = Math.min(en_purity, 0.2);
-      }
-
-      puritySum += de_purity + en_purity;
-      purityCount += 2;
-    }
-  }
-  const purity = purityCount > 0 ? puritySum / purityCount : 1.0;
-
-  // course score
-  const baseCourseScore = (courses.length === 1 || courses.length === 3) ? 1.0 : 0.0;
-  let penalties = 0;
-  for (const course of courses) {
-    if (!course.mono) {
-      if (!course.de || course.de.length === 0 || !course.en || course.en.length === 0) {
-        penalties += 0.3;
-      }
-    }
-  }
-  const courseScore = Math.max(0, baseCourseScore - penalties);
-
-  // coverage score
-  const rawTokens = tokenize(raw);
-  const splitText = courses.map(c => (c.de || '') + ' ' + (c.en || '')).join(' ') + ' ' + (notes || []).join(' ');
-  const splitTokenSet = new Set(tokenize(splitText));
-  const covered = rawTokens.filter(t => splitTokenSet.has(t)).length;
-  const coverage = covered / Math.max(rawTokens.length, 1);
-
-  // composite confidence
-  const confidence = Math.max(0, Math.min(1,
-    anchor * WEIGHT_ANCHOR +
-    purity * WEIGHT_PURITY +
-    courseScore * WEIGHT_COURSE +
-    coverage * WEIGHT_COVERAGE
-  ));
-
-  const corrupted = courses.some(c => hasSeparatorSlash(c.en) || hasSeparatorSlash(c.de));
-  const suspiciousCourseCount = courses.length === 2;
-
-  let label = 'low';
-  if (!corrupted && !suspiciousCourseCount && confidence >= THRESHOLD_HIGH) {
-    label = 'high';
-  } else if (!corrupted && confidence >= THRESHOLD_MEDIUM) {
-    label = 'medium';
-  }
-
-  let finalConfidence = confidence;
-  if (corrupted) {
-    finalConfidence = Math.min(finalConfidence, THRESHOLD_MEDIUM - 0.05);
-  } else if (suspiciousCourseCount) {
-    finalConfidence = Math.min(finalConfidence, THRESHOLD_HIGH - 0.01);
-  }
-
-  return {
-    confidence: finalConfidence,
-    subScores: {
-      anchor,
-      purity,
-      course: courseScore,
-      coverage
-    },
-    label
-  };
-}
-// EXTERNAL MODULE: ./src/lang/langModel.js
-var langModel = __webpack_require__(152);
-// EXTERNAL MODULE: ./src/lang/langModelSeed.js
-var langModelSeed = __webpack_require__(977);
-;// ./src/lang/alignTrailing.js
-// @ts-check
-
-
-
-const MIN_ENGLISH_SCORE = -0.8;
-const MIN_DETECT_CONFIDENCE = 0.7;
-
-const GERMAN_FUNCTION_WORDS = new Set([
-    'mit', 'und', 'auf', 'von', 'vom', 'nach', 'in', 'an', 'zu', 'aus',
-    'bei', 'für', 'über', 'unter', 'der', 'die', 'das', 'des', 'dem', 'den',
-]);
-
-function splitTopLevel(text) {
-    if (!text || typeof text !== 'string') return [];
-
-    const phrases = [];
-    let current = '';
-    let parenDepth = 0;
-
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        if (ch === '(' || ch === '[' || ch === '{') {
-            parenDepth++;
-            current += ch;
-        } else if (ch === ')' || ch === ']' || ch === '}') {
-            parenDepth--;
-            current += ch;
-        } else if (parenDepth === 0 && (ch === ',' || ch === '/')) {
-            const trimmed = current.trim();
-            if (trimmed) phrases.push(trimmed);
-            current = '';
-        } else {
-            current += ch;
-        }
-    }
-
-    const trimmed = current.trim();
-    if (trimmed) phrases.push(trimmed);
-    return phrases;
-}
-
-function stripAllergenFromEnd(text, allergen) {
-    if (!allergen) return text;
-    const suffix = ` (${allergen})`;
-    if (text.endsWith(suffix)) return text.slice(0, -suffix.length).trim();
-    const idx = text.lastIndexOf(`(${allergen})`);
-    if (idx !== -1) return text.slice(0, idx).trim();
-    return text;
-}
-
-function hasGermanMarker(text) {
-    if (/[äöüßÄÖÜ]/.test(text)) return true;
-    const words = text.toLowerCase().match(/[a-zäöüß]+/g) || [];
-    return words.some(w => GERMAN_FUNCTION_WORDS.has(w) && !(0,loanwords/* isLoanword */.n)(w));
-}
-
-function isStronglyEnglish(text, langModel) {
-    if (!text || hasGermanMarker(text)) return false;
-    return langModel.scoreLang(text) <= MIN_ENGLISH_SCORE;
-}
-
-function looksLikeAllergenParens(text) {
-    return /\(\s*[A-Z](\s*,?\s*[A-Z])*\s*\)\s*$/.test(text.trim());
-}
-
-function attachAllergenToPhrase(phrase, allergen) {
-    let enPhrase = phrase.replace(/\s*\([^)]*\)\s*$/, '').trim();
-    if (allergen && !looksLikeAllergenParens(enPhrase)) {
-        enPhrase = `${enPhrase} (${allergen})`;
-    }
-    return enPhrase;
-}
-
-function repairMonoTail(courses, langModel) {
-    const last = courses[courses.length - 1];
-    if (!last || last.anchored || !last.mono) return courses;
-
-    const tailText = last.de || '';
-    const phrases = splitTopLevel(tailText);
-    if (phrases.length < 2) return courses;
-
-    const germanCourses = courses.slice(0, -1);
-    if (germanCourses.length !== phrases.length) return courses;
-    if (germanCourses.some(c => !c.mono)) return courses;
-
-    let detectConfidence = 1.0;
-    for (const phrase of phrases) {
-        if (!isStronglyEnglish(phrase, langModel)) return courses;
-        if (langModel.scoreLang(phrase) > MIN_ENGLISH_SCORE - 0.5) detectConfidence -= 0.2;
-    }
-    if (detectConfidence < MIN_DETECT_CONFIDENCE) return courses;
-
-    return germanCourses.map((course, i) => ({
-        de: course.de,
-        en: attachAllergenToPhrase(phrases[i], course.allergen),
-        allergen: course.allergen,
-        mono: false,
-        anchored: course.anchored,
-    }));
-}
-
-function repairInterleavedEnglish(courses, langModel) {
-    if (courses.length < 2) return courses;
-
-    const changed = courses.slice();
-    let modified = false;
-
-    for (let i = 0; i < changed.length - 1; i++) {
-        const course = changed[i];
-        const next = changed[i + 1];
-        if (!course.mono || !next.mono) continue;
-
-        const nextText = stripAllergenFromEnd(next.de, next.allergen);
-        const phrases = splitTopLevel(nextText);
-        if (phrases.length === 0) continue;
-
-        const leading = phrases[0];
-        if (!isStronglyEnglish(leading, langModel)) continue;
-
-        const rest = phrases.slice(1).join(', ').trim();
-        if (!rest) continue;
-        const restHasGerman = !isStronglyEnglish(rest, langModel) && /[a-zäöüß]{3,}/i.test(rest);
-        if (!restHasGerman) continue;
-
-        changed[i] = {
-            de: course.de,
-            en: attachAllergenToPhrase(leading, course.allergen),
-            allergen: course.allergen,
-            mono: false,
-            anchored: course.anchored,
-        };
-
-        if (rest) {
-            const newAllergen = next.allergen ? ` (${next.allergen})` : '';
-            changed[i + 1] = {
-                ...next,
-                de: `${rest}${newAllergen}`,
-                en: `${rest}${newAllergen}`,
-                mono: true,
-            };
-        } else {
-            changed.splice(i + 1, 1);
-            i--;
-        }
-        modified = true;
-    }
-
-    return modified ? changed : courses;
-}
-
-function repairSlashTail(courses, langModel) {
-    if (courses.length < 2) return courses;
-
-    const last = courses[courses.length - 1];
-    if (!last || last.anchored || last.mono) return courses;
-
-    const lastDe = stripAllergenFromEnd(last.de, last.allergen);
-    const lastEn = stripAllergenFromEnd(last.en, last.allergen);
-    if (!lastDe || !lastEn || lastDe === lastEn) return courses;
-
-    const germanCourses = courses.slice(0, -1);
-    let slashPhrases = splitTopLevel(lastEn);
-
-    // Format "DE1 (A) DE2 (B) EN1 / EN2": segmentation cuts the trailing block at
-    // the first slash, so EN1 lands on the course's de-side. When that de-side is
-    // itself strongly English, split the full trailing text to recover every EN dish.
-    if (slashPhrases.length !== germanCourses.length && isStronglyEnglish(lastDe, langModel)) {
-        const fullPhrases = splitTopLevel(lastDe + ' / ' + lastEn);
-        if (fullPhrases.length === germanCourses.length) slashPhrases = fullPhrases;
-    }
-
-    if (slashPhrases.length < 2) return courses;
-    if (germanCourses.length !== slashPhrases.length) return courses;
-    if (germanCourses.some(c => !c.mono)) return courses;
-
-    for (const phrase of slashPhrases) {
-        if (!isStronglyEnglish(phrase, langModel)) return courses;
-    }
-
-    return germanCourses.map((course, i) => ({
-        de: course.de,
-        en: attachAllergenToPhrase(slashPhrases[i], course.allergen),
-        allergen: course.allergen,
-        mono: false,
-        anchored: course.anchored,
-    }));
-}
-
-function alignTrailingEnglish(courses, langModel) {
-    if (!Array.isArray(courses) || courses.length < 2) return courses;
-
-    let result = repairInterleavedEnglish(courses, langModel);
-    result = repairMonoTail(result, langModel);
-    result = repairSlashTail(result, langModel);
-    return result;
-}
-
-;// ./src/lang/splitter.js
-
-
-
-
-
-
-
-
-
-
-// The lang model is immutable after construction (no delta/learning mutations),
-// so a single module-level instance is reused across all splits instead of
-// rebuilding the trigram tables on every splitLanguage() call.
-const SHARED_LANG_MODEL = (0,langModel/* createLangModel */.C)(langModelSeed/* LANG_MODEL_SEED */.x);
-
-function stripAllergen(text, allergen) {
-    if (!text) return '';
-    let out = text;
-    if (allergen) {
-        const suffix = `(${allergen})`;
-        const idx = out.lastIndexOf(suffix);
-        if (idx !== -1) out = out.slice(0, idx) + out.slice(idx + suffix.length);
-    }
-    return out.replace(/\s+/g, ' ').trim();
-}
-
-function attachAllergen(dish, allergen, anchored) {
-    let de = dish.de || '';
-    let en = dish.en || '';
-    if (allergen) {
-        const tag = ` (${allergen})`;
-        if (!de.includes(`(${allergen})`)) de = de + tag;
-        if (!en.includes(`(${allergen})`)) en = en + tag;
-    }
-    return { de, en, allergen: allergen || '', mono: !!dish.mono, anchored: !!anchored };
-}
-
-// Allergen-internal slashes are repaired during normalization, so a "/" surviving
-// paren removal can only be a dish separator => merged dishes.
-function splitter_hasSeparatorSlash(text) {
-    return (text || '').replace(/\([^)]*\)/g, '').indexOf('/') !== -1;
-}
-
-function repairMergedCourses(courses, langModel) {
-    const repaired = [];
-    for (const course of courses) {
-        if (!course.mono && splitter_hasSeparatorSlash(course.en)) {
-            const allergen = course.allergen || '';
-            const fullText = stripAllergen(course.de, allergen) + ' / ' + stripAllergen(course.en, allergen);
-            const dishes = splitDishes(fullText, langModel);
-            if (dishes.length >= 2) {
-                dishes.forEach((dish, idx) => {
-                    const isLast = idx === dishes.length - 1;
-                    repaired.push(attachAllergen(dish, isLast ? allergen : '', isLast ? course.anchored : false));
-                });
-                continue;
-            }
-        }
-        repaired.push(course);
-    }
-    return repaired;
-}
-
-function peelGluedTailFromUnanchored(courses, langModel) {
-    for (let i = 0; i < courses.length; i++) {
-        const course = courses[i];
-        if (!course.anchored && course.en && !splitter_hasSeparatorSlash(course.en) && langModel.scoreLang(course.en) > 0) {
-            const { enPart, deCut } = resolveBoundary(course.en, langModel);
-            if (deCut) {
-                if (course.mono) {
-                    course.en = enPart;
-                    course.de = deCut;
-                    course.mono = false;
-                } else {
-                    courses[i].en = enPart;
-                    courses.splice(i + 1, 0, { de: deCut, en: deCut, mono: true, anchored: false });
-                }
-            }
-        }
-    }
-    return courses;
-}
-
-function peelTrailingMonoCourse(courses) {
-    if (courses.length !== 2) return courses;
-    const last = courses[1];
-    const allergen = last.allergen || '';
-
-    const enWords = stripAllergen(last.en, allergen).split(/\s+/);
-    if (enWords.length < 2) return courses;
-
-    const word = enWords[enWords.length - 1];
-    if (!/^[A-ZÄÖÜ][a-zäöüß]/.test(word)) return courses;
-
-    const newEn = enWords.slice(0, -1).join(' ');
-    const deNoAllergen = stripAllergen(last.de, allergen);
-    const deWords = deNoAllergen.split(/\s+/);
-    const newDe = (deWords.length >= 2 && deWords[deWords.length - 1] === word)
-        ? deWords.slice(0, -1).join(' ')
-        : deNoAllergen;
-
-    courses[1] = { de: newDe, en: newEn, allergen: '', mono: newDe === newEn, anchored: false };
-    const monoText = allergen ? `${word} (${allergen})` : word;
-    courses.push({ de: monoText, en: monoText, allergen, mono: true, anchored: !!allergen });
-    return courses;
-}
-
-// Merge a trailing mono course that is only a non-allergen parenthetical
-// ingredient/meat annotation back into the previous anchored course.
-// Example (Friday single-course menus): "... (ACGLMF)(Beef, Pork)" should be
-// one course, not three.
-function mergeTrailingAnnotations(courses) {
-    if (courses.length < 2) return courses;
-    const last = courses[courses.length - 1];
-    if (last.anchored || !last.mono) return courses;
-
-    const text = (last.de || '').trim();
-    // Parenthetical with comma- or slash-separated words (meat/ingredient lists).
-    // Must not look like an allergen code (those are handled by segment()).
-    if (!/^\(\s*[A-Za-z][A-Za-z]*(?:\s*[，,\/]\s*[A-Za-z][A-Za-z]*)*\s*\)$/.test(text)) {
-        return courses;
-    }
-
-    const prev = courses[courses.length - 2];
-    prev.de = ((prev.de || '') + ' ' + text).trim();
-    prev.en = ((prev.en || '') + ' ' + text).trim();
-    courses.pop();
-    return courses;
-}
-
-function splitLanguage(text, options = {}) {
-    if (!text) return { de: '', en: '', raw: '', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, label: 'fallback', notes: [] };
-
-    const { text: normText, notes } = normalize(text);
-
-    const tplResult = matchTemplate(normText);
-    if (tplResult) {
-        tplResult.raw = '• ' + text;
-        tplResult.notes = notes;
-        return tplResult;
-    }
-
-    const langModel = (options && options.langModel) ? options.langModel : SHARED_LANG_MODEL;
-
-    let courses = segment(normText);
-    courses = mergeTrailingAnnotations(courses);
-    courses = alignTrailingEnglish(courses, langModel);
-    courses = repairMergedCourses(courses, langModel);
-    courses = peelGluedTailFromUnanchored(courses, langModel);
-    courses = peelTrailingMonoCourse(courses);
-
-    const deParts = [];
-    const enParts = [];
-
-    for (const course of courses) {
-        const dePart = course.de;
-        const enPart = course.en;
-        deParts.push(dePart);
-        enParts.push(enPart);
-    }
-
-    if (deParts.length > 3 || enParts.length > 3) {
-        const formattedRaw = '• ' + text.replace(/(?:\(|(?:\/|\s|^))([A-Z,]+)\)\s*(?=\S)(?!\s*\/)/g, '($1)\n• ').replace(/^• • /, '• ');
-        return { de: formattedRaw, en: formattedRaw, raw: formattedRaw, label: 'fallback', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, notes };
-    }
-
-    const de = deParts.length > 0 ? '• ' + deParts.join('\n• ') : '';
-    const en = enParts.length > 0 ? '• ' + enParts.join('\n• ') : '';
-    const raw = de;
-
-    const { confidence, subScores, label } = scoreSplit({ courses, notes, raw: normText, langModel });
-
-    const noteText = notes.length > 0 ? '\n' + notes.join(' ') : '';
-    return { de: de + noteText, en: en + noteText, raw: raw + noteText, confidence, subScores, label, notes };
-}
-
-;// ./src/utils.js
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   Ao: () => (/* binding */ getWeekYear),
+/* harmony export */   FS: () => (/* binding */ translateDay),
+/* harmony export */   PC: () => (/* binding */ getLocalizedText),
+/* harmony export */   RF: () => (/* binding */ buildSplitFeedbackUrl),
+/* harmony export */   U4: () => (/* binding */ isNewer),
+/* harmony export */   ZD: () => (/* binding */ escapeHtml),
+/* harmony export */   dk: () => (/* reexport safe */ _lang_segmenter_js__WEBPACK_IMPORTED_MODULE_1__.d),
+/* harmony export */   gs: () => (/* binding */ getRelativeTime),
+/* harmony export */   sg: () => (/* binding */ debounce),
+/* harmony export */   sn: () => (/* binding */ getISOWeek)
+/* harmony export */ });
+/* harmony import */ var _state_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(901);
+/* harmony import */ var _lang_segmenter_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(220);
 
 
 function getISOWeek(date) {
@@ -9280,7 +10330,7 @@ function getWeekYear(d) {
  * @returns {string} Translated day name
  */
 function translateDay(englishDay) {
-    if (state/* langMode */.Kl === 'en') return englishDay;
+    if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .langMode */ .Kl === 'en') return englishDay;
     const map = { Monday: 'Montag', Tuesday: 'Dienstag', Wednesday: 'Mittwoch', Thursday: 'Donnerstag', Friday: 'Freitag', Saturday: 'Samstag', Sunday: 'Sonntag' };
     return map[englishDay] || englishDay;
 }
@@ -9332,13 +10382,13 @@ function getRelativeTime(date) {
 
 
 function getLocalizedText(text, split) {
-    if (state/* langMode */.Kl === 'all') return text || '';
-    const s = split || splitLanguage(text);
+    if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .langMode */ .Kl === 'all') return text || '';
+    const s = split || (0,_lang_segmenter_js__WEBPACK_IMPORTED_MODULE_1__/* .splitLanguage */ .d)(text);
     // Low-confidence splits: show raw source text instead of a guessed translation
     if (s.label === 'low' || s.label === 'fallback') {
         return s.raw || text || '';
     }
-    if (state/* langMode */.Kl === 'en') return s.en || s.raw;
+    if (_state_js__WEBPACK_IMPORTED_MODULE_0__/* .langMode */ .Kl === 'en') return s.en || s.raw;
     return s.de || s.raw;
 }
 
@@ -9352,6 +10402,37 @@ function debounce(func, wait) {
         clearTimeout(timeout);
         timeout = setTimeout(later, wait);
     };
+}
+
+/**
+ * Builds a prefilled GitHub issue URL for reporting a wrong DE/EN split.
+ * Opens the issue form with title, body and label preset — the reporter
+ * only clicks "Submit new issue". Note: GitHub requires login, anonymous
+ * issues are not possible; logged-out users land on login first and return
+ * to the prefilled form afterwards.
+ * @param {object} report - { repo, raw, de, en, confidence, label, version }
+ * @returns {string} Prefilled https://github.com/<repo>/issues/new URL
+ */
+function buildSplitFeedbackUrl({ repo, raw, de, en, confidence, label, version }) {
+    const hint = String(raw || '').split('/')[0].trim().slice(0, 60) || 'DE/EN-Split';
+    const conf = typeof confidence === 'number' ? confidence.toFixed(2) : '?';
+    const body = [
+        '**Menütext (roh):**',
+        raw || '',
+        '',
+        '**Split DE:**',
+        de || '',
+        '',
+        '**Split EN:**',
+        en || '',
+        '',
+        `**Confidence:** ${label} (${conf})`,
+        `**Version:** ${version || '?'}`
+    ].join('\n');
+    return `https://github.com/${repo}/issues/new`
+        + '?title=' + encodeURIComponent('[Split-FB] ' + hint)
+        + '&body=' + encodeURIComponent(body)
+        + '&labels=' + encodeURIComponent('bug');
 }
 
 
@@ -9716,6 +10797,8 @@ function injectUI() {
 
 // EXTERNAL MODULE: ./src/actions.js
 var actions = __webpack_require__(367);
+// EXTERNAL MODULE: ./src/menu_session.js
+var menu_session = __webpack_require__(350);
 // EXTERNAL MODULE: ./src/ui_helpers.js + 1 modules
 var ui_helpers = __webpack_require__(570);
 // EXTERNAL MODULE: ./src/constants.js
@@ -9724,9 +10807,11 @@ var constants = __webpack_require__(521);
 var api = __webpack_require__(672);
 // EXTERNAL MODULE: ./src/i18n.js
 var i18n = __webpack_require__(646);
-// EXTERNAL MODULE: ./src/utils.js + 8 modules
-var utils = __webpack_require__(801);
+// EXTERNAL MODULE: ./src/utils.js
+var utils = __webpack_require__(413);
 ;// ./src/events.js
+
+
 
 
 
@@ -9832,9 +10917,7 @@ function updateUILanguage() {
     }
 
     // Re-render dynamic parts that may use t()
-    (0,ui_helpers/* renderVisibleWeeks */.OR)();
-    (0,ui_helpers/* updateNextWeekBadge */.gJ)();
-    (0,ui_helpers/* updateAlarmBell */.Mb)();
+    (0,menu_session/* publish */.mk)({ badge: true, bell: true });
     (0,ui_helpers/* checkBootloaderVersion */.um)();
 }
 
@@ -9961,7 +11044,7 @@ function bindEvents() {
 
     btnAddTag.addEventListener('click', () => {
         const tag = tagInput.value;
-        if ((0,actions/* addHighlightTag */.oL)(tag)) {
+        if ((0,menu_session/* addTag */.Ap)(tag)) {
             tagInput.value = '';
             (0,actions/* renderTagsList */.Y1)();
         }
@@ -9999,7 +11082,7 @@ function bindEvents() {
             (0,state/* setDisplayMode */.qo)('this-week');
             btnThisWeek.classList.add('active');
             btnNextWeek.classList.remove('active');
-            (0,ui_helpers/* renderVisibleWeeks */.OR)();
+            (0,menu_session/* publish */.mk)();
             stats_tracker/* tracker */.F.increment('week_nav');
         }
     });
@@ -10010,7 +11093,7 @@ function bindEvents() {
             (0,state/* setDisplayMode */.qo)('next-week');
             btnNextWeek.classList.add('active');
             btnThisWeek.classList.remove('active');
-            (0,ui_helpers/* renderVisibleWeeks */.OR)();
+            (0,menu_session/* publish */.mk)();
             stats_tracker/* tracker */.F.increment('week_nav');
         }
     });
@@ -10119,7 +11202,7 @@ function bindEvents() {
         (0,state/* setOrderMap */.di)(new Map());
         (0,actions/* stopPolling */.Et)();
         (0,actions/* updateAuthUI */.i_)();
-        (0,ui_helpers/* renderVisibleWeeks */.OR)();
+        (0,menu_session/* publish */.mk)();
         stats_tracker/* tracker */.F.increment('logout');
     });
 
@@ -10154,6 +11237,8 @@ window.__kantine_load_start = Date.now();
     var oldWrapper = document.getElementById('kantine-wrapper');
     if (oldWrapper) oldWrapper.remove();
 })();
+
+
 
 
 
@@ -10210,6 +11295,15 @@ if (!window.__KANTINE_LOADED) {
             pending = stats_tracker/* tracker */.F.getPendingFlush();
         }
     })();
+
+    (0,menu_session/* initMenuSession */.IL)({
+        render: ui_helpers/* renderVisibleWeeks */.OR,
+        badge: ui_helpers/* updateNextWeekBadge */.gJ,
+        bell: ui_helpers/* updateAlarmBell */.Mb,
+        toast: actions/* showToast */.P0,
+        refreshFlags: actions/* refreshFlaggedItems */.A0,
+        t: i18n.t,
+    });
 
     injectUI();
     bindEvents();
