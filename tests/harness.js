@@ -7,7 +7,7 @@
  * A test declares only what differs from the default sandbox:
  *
  *   const { loadModules, lang, makeStorage } = require('./harness');
- *   const sb = loadModules(['src/lang/score.js', 'src/lang/splitter.js'], { langMode: 'en' });
+ *   const sb = loadModules(['src/lang/segmenter.js'], { langMode: 'en' });
  *   const sb2 = lang.load({ langMode: 'de' }, ['normalize', 'segment']);
  *
  * Rules (tests/AGENTS.md): tests still exit 0/1 on their own and keep their
@@ -98,24 +98,16 @@ function loadModules(filePaths, overrides = {}) {
 
 /** The DE/EN splitter pipeline in dependency order. */
 const LANG_PIPELINE = Object.freeze([
-  'src/lang/types.js',
-  'src/lang/normalize.js',
-  'src/lang/templates.js',
+  'src/lang/loanwords.js',
   'src/lang/langModel.js',
   'src/lang/langModelSeed.js',
-  'src/lang/loanwords.js',
-  'src/lang/alignTrailing.js',
-  'src/lang/segment.js',
-  'src/lang/boundary.js',
-  'src/lang/score.js',
+  'src/lang/segmenter.js',
   'src/lang/blockFormat.js',
-  'src/lang/dishes.js',
-  'src/lang/splitter.js',
 ]);
 
 /**
  * Lang-pipeline loader. Loads the whole pipeline, or the named subset
- * (basenames without `src/lang/` and `.js`, e.g. `['langModel', 'score']`)
+ * (basenames without `src/lang/` and `.js`, e.g. `['langModel']`)
  * in pipeline order.
  */
 const lang = {

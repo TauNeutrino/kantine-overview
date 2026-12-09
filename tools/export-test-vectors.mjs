@@ -1,4 +1,4 @@
-import { splitLanguage } from '../src/lang/splitter.js';
+import { splitLanguage } from '../src/lang/segmenter.js';
 
 const TEST_INPUTS = [
   // DE-only (mono)

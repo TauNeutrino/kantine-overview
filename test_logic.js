@@ -110,19 +110,11 @@ try {
     const langDir = require('path').join(__dirname, 'src', 'lang');
     // Load lang modules in dependency order (bottom-up, no-import first)
     const langModules = [
-      'types.js',         // no deps — defines LABELS + type JSDoc
-      'normalize.js',     // no deps
-      'templates.js',     // no deps
+      'loanwords.js',     // no deps
       'langModelSeed.js', // no deps — exports LANG_MODEL_SEED
       'langModel.js',     // createLangModel(seed) — seed passed by caller
-      'loanwords.js',
-      'alignTrailing.js', // depends: loanwords
-      'segment.js',       // depends: normalize
-      'boundary.js',      // resolveBoundary(fragment, langModel) — langModel passed in
-      'score.js',         // depends: LABELS from types.js
-      'blockFormat.js',   // depends: alignTrailing, score
-      'dishes.js',
-      'splitter.js',      // depends: normalize, templates, segment, boundary, score, langModel, LANG_MODEL_SEED, alignTrailing
+      'segmenter.js',     // the whole DE/EN pipeline (normalize, templates, segment, boundary, score, dishes, alignTrailing)
+      'blockFormat.js',   // depends on segmenter helpers
     ];
     for (const file of langModules) {
       const code = require('fs').readFileSync(require('path').join(langDir, file), 'utf8');

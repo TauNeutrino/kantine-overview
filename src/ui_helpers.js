@@ -6,10 +6,6 @@ import { placeOrder, cancelOrder, toggleFlag, showToast, checkHighlight } from '
 import { t } from './i18n.js';
 import { getMainCourseLine, sanitizeDishQuery, buildGoogleImageUrl, fetchDishImages } from './image_search.js';
 import { tracker } from './stats-tracker.js';
-import { createLangModel } from './lang/langModel.js';
-import { LANG_MODEL_SEED } from './lang/langModelSeed.js';
-
-const heatmapLangModel = createLangModel(LANG_MODEL_SEED);
 
 // Dish image search hover-dwell popup state (FR-125, event-flow spec)
 let dwellTimer = null;
@@ -555,7 +551,7 @@ export function createDayCard(day) {
         let heatmapHtml = '';
         if (dm && lbl !== 'high' && lbl !== 'template') {
             const descText = item.description || '';
-            const affinities = heatmapLangModel.scoreCharAffinities(descText);
+            const affinities = charAffinities(descText);
             const chars = affinities.map(({char, affinity}) => {
                 const hue = affinity > 0 ? 210 : 0;
                 const saturation = Math.round(Math.min(80, Math.abs(affinity) * 80));
