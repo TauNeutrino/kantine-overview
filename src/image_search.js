@@ -8,10 +8,31 @@
 import { LS, DISH_IMAGE_CACHE_TTL_MS, DISH_IMAGE_FETCH_TIMEOUT_MS, DISH_IMAGE_MAX_RESULTS, DISH_IMAGE_WIKIPEDIA_URL, DISH_IMAGE_COMMONS_URL, DISH_IMAGE_WORKER_URL, DISH_IMAGE_GOOGLE_TAB_URL, DISH_IMAGE_OPENVERSE_URL } from './constants.js'
 
 /**
+ * The course lines of a split for a language mode, with the leading menu
+ * label line (split.menuLabel, e.g. "WEIHNACHSMENÜ:") skipped so that line
+ * indices address courses only. Splits without a menuLabel field behave as
+ * before (every non-empty line is a course line). The label line itself is
+ * not a course and never appears in the result.
+ * @param {Object|null} split splitLanguage result (fields: de, en, menuLabel)
+ * @param {'de'|'en'|'all'} langMode Current language mode
+ * @returns {string[]} Non-empty, trimmed course lines
+ */
+export function getCourseLines(split, langMode) {
+    if (!split) return []
+    const text = String(langMode === 'en' ? split.en : split.de || '')
+    let lines = text.split('\n').map(s => s.trim()).filter(Boolean)
+    if (lines.length > 0 && split.menuLabel && lines[0] === split.menuLabel) {
+        lines = lines.slice(1)
+    }
+    return lines
+}
+
+/**
  * Derives the main-course line from a language split result.
  * Confident splits (label 'high' or 'medium') in de/en mode qualify; the
  * second course line is the main dish, single-course menus fall back to that
- * line.
+ * line. A leading menu label line (split.menuLabel) is skipped, so the
+ * second course stays the second course even with the label in front.
  * @param {Object|null} split splitLanguage result (fields: de, en, label)
  * @param {'de'|'en'|'all'} langMode Current language mode
  * @returns {Object|null} Main course line ({text, lang}) or null
@@ -19,7 +40,7 @@ import { LS, DISH_IMAGE_CACHE_TTL_MS, DISH_IMAGE_FETCH_TIMEOUT_MS, DISH_IMAGE_MA
 export function getMainCourseLine(split, langMode) {
     if (langMode === 'all') return null
     if (!split || (split.label !== 'high' && split.label !== 'medium')) return null
-    const lines = String(langMode === 'en' ? split.en : split.de || '').split('\n').map(s => s.trim()).filter(Boolean)
+    const lines = getCourseLines(split, langMode)
     if (lines.length >= 2) return { text: lines[1], lang: langMode }
     if (lines.length === 1) return { text: lines[0], lang: langMode }
     return null

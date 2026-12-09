@@ -1,6 +1,12 @@
-const { lang } = require('./harness');
+const { lang, loadModules } = require('./harness');
 
 const sb = lang.load({ langMode: 'en' });
+
+// image_search.js (getMainCourseLine) runs in its own sandbox with the real
+// constants.js; it only reads split.de/en/label, so the plain split objects
+// produced by the lang sandbox cross over fine.
+const imgSb = loadModules(['src/constants.js', 'src/image_search.js']);
+const { getMainCourseLine } = imgSb;
 
 function assert(cond, msg) {
     if (!cond) {
@@ -10,7 +16,13 @@ function assert(cond, msg) {
 }
 
 function countBullets(s) {
-    return (s || '').split('•').filter(x => x.trim()).length;
+    // Bullet-prefixed lines only: a leading menu label line ("WEIHNACHSMENÜ:")
+    // carries no bullet and must not count as a course.
+    return (s || '').split('\n').filter(x => x.trim().startsWith('•')).length;
+}
+
+function firstLine(s) {
+    return (s || '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
 }
 
 // Issue #34: DE/EN splitter must not fall back to raw list.
@@ -27,8 +39,35 @@ assert(r.de.includes('Gefüllte Hühnerbrust (Bratapfel-Semmelfülle) auf Thymia
 assert(r.en.includes('Stuffed chicken breast with thyme sauce / vegetables'), 'issue34 en main keeps internal slash');
 assert(r.de.includes('Spekulatiuscreme mit Orangenconfit'), 'issue34 de dessert');
 assert(r.en.includes('biscuit cream'), 'issue34 en dessert');
-assert(r.de.includes('WEIHNACHSMENÜ:'), 'issue34 label preserved in notes/de');
 assert(!r.de.includes('Stuffed'), 'issue34 de has no english text');
+
+// Menu label design (2026-12): the leading all-caps label is its own
+// menuLabel field and the FIRST line of de/en — not a trailing note.
+assert(r.menuLabel === 'WEIHNACHSMENÜ:', 'issue34 menuLabel field');
+assert(firstLine(r.de) === 'WEIHNACHSMENÜ:', 'issue34 label is the FIRST line of de');
+assert(firstLine(r.en) === 'WEIHNACHSMENÜ:', 'issue34 label is the FIRST line of en');
+const deLines = r.de.split('\n').map(s => s.trim()).filter(Boolean);
+const enLines = r.en.split('\n').map(s => s.trim()).filter(Boolean);
+assert(deLines[deLines.length - 1] !== 'WEIHNACHSMENÜ:', 'issue34 label is not the last line of de');
+assert(enLines[enLines.length - 1] !== 'WEIHNACHSMENÜ:', 'issue34 label is not the last line of en');
+assert(!(r.notes || []).includes('WEIHNACHSMENÜ:'), 'issue34 label no longer parked in notes');
+assert(r.de.includes('WEIHNACHSMENÜ:'), 'issue34 label still present in de');
+
+// Index regression: with the label as first line, getMainCourseLine() must
+// still resolve the SECOND course line — the chicken breast, not the soup.
+const main = getMainCourseLine(r, 'de');
+assert(main && main.lang === 'de', 'issue34 getMainCourseLine(de) resolves a line');
+assert(main && main.text.includes('Gefüllte Hühnerbrust'), 'issue34 main course line is the chicken breast (label line skipped)');
+assert(!(main && main.text.includes('Zwiebelsuppe')), 'issue34 main course line is not the soup');
+const mainEn = getMainCourseLine(r, 'en');
+assert(mainEn && mainEn.text.includes('Stuffed chicken breast'), 'issue34 main course line en is the stuffed chicken breast');
+
+// Counter-check: a text WITHOUT a label behaves exactly as before.
+const noLabel = sb.splitLanguage('Zwiebelsuppe / Onion soup(AGLM) Schnitzel / Schnitzel(A)');
+assert(!noLabel.menuLabel, 'no-label split has empty menuLabel');
+assert(firstLine(noLabel.de).includes('Zwiebelsuppe'), 'no-label split keeps the soup as first line');
+const noLabelMain = getMainCourseLine(noLabel, 'de');
+assert(noLabelMain && noLabelMain.text.includes('Schnitzel'), 'no-label getMainCourseLine still returns line 2');
 
 // Regression (W17 2026-04-20 M2 Gourmetteller MO 2): the slash after
 // "(AGLM)" is a real dish boundary (the right side opens with a capitalized

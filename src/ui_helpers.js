@@ -5,7 +5,7 @@ import { githubHeaders } from './api.js';
 import { placeOrder, cancelOrder, showToast, checkHighlight } from './actions.js';
 import { setFlag } from './menu_session.js';
 import { t } from './i18n.js';
-import { getMainCourseLine, sanitizeDishQuery, buildGoogleImageUrl, fetchDishImages } from './image_search.js';
+import { getMainCourseLine, getCourseLines, sanitizeDishQuery, buildGoogleImageUrl, fetchDishImages } from './image_search.js';
 import { charAffinities } from './lang/segmenter.js';
 import { tracker } from './stats-tracker.js';
 
@@ -625,11 +625,17 @@ export function createDayCard(day) {
         let descHtml = escapeHtml(localized);
         if (dishQuery !== null) {
             const rawLines = localized.split('\n');
-            const nonEmptyCount = rawLines.map(s => s.trim()).filter(Boolean).length;
-            const mainIdx = nonEmptyCount >= 2 ? 1 : 0;
+            const menuLabel = split && split.menuLabel ? split.menuLabel : '';
+            // The menu label line renders as a plain text line but is not a
+            // course: counting it would shift the image link onto the soup.
+            // getCourseLines skips the label, so mainIdx always points at the
+            // second course line of the split.
+            const courseLines = getCourseLines(split, langMode);
+            const mainIdx = courseLines.length >= 2 ? 1 : 0;
             let seen = 0;
             descHtml = rawLines.map(line => {
-                if (line.trim()) {
+                const trimmed = line.trim();
+                if (trimmed && trimmed !== menuLabel) {
                     const isMain = seen === mainIdx;
                     seen++;
                     if (isMain) {

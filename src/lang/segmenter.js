@@ -3,8 +3,12 @@
  * segmenter.js — the DE/EN menu-text pipeline in one module.
  *
  * From outside, only two functions are reachable:
- *   splitLanguage(text, options?) -> { de, en, raw, label, confidence, subScores, courses, notes }
+ *   splitLanguage(text, options?) -> { de, en, raw, label, confidence, subScores, courses, notes, menuLabel }
  *   charAffinities(text)          -> per-character language affinity (dev heatmap)
+ *
+ * menuLabel is the leading all-caps menu label of the source text
+ * (e.g. "WEIHNACHSMENÜ:"), or ''. When present it is the FIRST line of de/en
+ * (before the course bullets) and no longer appears in `notes`.
  *
  * blockFormat.js and this module share four helpers via internals.js
  * (splitTopLevel, GERMAN_FUNCTION_WORDS, scoreSplit, resolveBoundary); those
@@ -141,11 +145,14 @@ function normalize(text) {
         }
     }
 
-    // 3a. Park a leading all-caps menu label (e.g. "WEIHNACHSMENÜ:") as a note
-    //     so it does not pollute the course text.
+    // 3a. Park a leading all-caps menu label (e.g. "WEIHNACHSMENÜ:") in its
+    //     own menuLabel field so it does not pollute the course text. It is
+    //     re-attached by splitLanguage() as the FIRST line of de/en
+    //     (design 2026-12: label before the courses, not after them).
+    let menuLabel = '';
     const labelMatch = modifiedText.match(/^([A-ZÄÖÜ][A-ZÄÖÜ\s]*?):\s/);
     if (labelMatch) {
-        notes.push((labelMatch[1].trim() + ':').trim());
+        menuLabel = (labelMatch[1].trim() + ':').trim();
         modifiedText = modifiedText.slice(labelMatch[0].length).trim();
     }
 
@@ -158,7 +165,8 @@ function normalize(text) {
 
     return {
         text: modifiedText,
-        notes: notes
+        notes: notes,
+        menuLabel: menuLabel
     };
 }
 
@@ -825,14 +833,19 @@ export function charAffinities(text) {
 }
 
 export function splitLanguage(text, options = {}) {
-    if (!text) return { de: '', en: '', raw: '', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, label: 'fallback', notes: [] };
+    if (!text) return { de: '', en: '', raw: '', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, label: 'fallback', notes: [], menuLabel: '' };
 
-    const { text: normText, notes } = normalize(text);
+    const { text: normText, notes, menuLabel } = normalize(text);
 
     const tplResult = matchTemplate(normText);
     if (tplResult) {
         tplResult.raw = '• ' + text;
         tplResult.notes = notes;
+        tplResult.menuLabel = menuLabel;
+        if (menuLabel) {
+            tplResult.de = menuLabel + '\n' + tplResult.de;
+            tplResult.en = menuLabel + '\n' + tplResult.en;
+        }
         return tplResult;
     }
 
@@ -841,10 +854,16 @@ export function splitLanguage(text, options = {}) {
     const blockResult = splitBlockFormat(normText, langModel);
     if (blockResult) {
         const noteText = notes.length > 0 ? '\n' + notes.join(' ') : '';
+        if (menuLabel) {
+            blockResult.de = menuLabel + '\n' + blockResult.de;
+            blockResult.en = menuLabel + '\n' + blockResult.en;
+            blockResult.raw = menuLabel + '\n' + blockResult.raw;
+        }
         blockResult.de += noteText;
         blockResult.en += noteText;
         blockResult.raw += noteText;
         blockResult.notes = notes;
+        blockResult.menuLabel = menuLabel;
         return blockResult;
     }
 
@@ -867,15 +886,20 @@ export function splitLanguage(text, options = {}) {
 
     if (deParts.length > 3 || enParts.length > 3) {
         const formattedRaw = '• ' + text.replace(/(?:\(|(?:\/|\s|^))([A-Z,]+)\)\s*(?=\S)(?!\s*\/)/g, '($1)\n• ').replace(/^• • /, '• ');
-        return { de: formattedRaw, en: formattedRaw, raw: formattedRaw, label: 'fallback', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, notes };
+        // formattedRaw keeps the original text including the leading label, so
+        // the label is NOT prepended again here — menuLabel is only reported.
+        return { de: formattedRaw, en: formattedRaw, raw: formattedRaw, label: 'fallback', confidence: 0, subScores: {anchor:0,purity:0,course:0,coverage:0}, notes, menuLabel };
     }
 
     const de = deParts.length > 0 ? '• ' + deParts.join('\n• ') : '';
     const en = enParts.length > 0 ? '• ' + enParts.join('\n• ') : '';
-    const raw = de;
 
     const { confidence, subScores, label } = scoreSplit({ courses, notes, raw: normText, langModel });
 
     const noteText = notes.length > 0 ? '\n' + notes.join(' ') : '';
-    return { de: de + noteText, en: en + noteText, raw: raw + noteText, confidence, subScores, label, notes };
+    // Design 2026-12: the menu label is the FIRST line, before the courses.
+    // raw is built from the labeled de, so the label is included there too.
+    const labeledDe = menuLabel && de ? menuLabel + '\n' + de : de;
+    const labeledEn = menuLabel && en ? menuLabel + '\n' + en : en;
+    return { de: labeledDe + noteText, en: labeledEn + noteText, raw: labeledDe + noteText, confidence, subScores, label, notes, menuLabel };
 }
