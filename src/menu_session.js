@@ -21,7 +21,17 @@ import {
 } from './state.js';
 import { LS } from './constants.js';
 
-/** @type {{ render: Function, badge: Function, bell: Function, toast: Function, refreshFlags: Function, t: Function }} */
+/**
+ * @typedef {Object} MenuSessionDeps
+ * @property {Function} render  redraw the visible weeks
+ * @property {Function} badge   refresh the next-week badge
+ * @property {Function} bell    refresh the alarm bell
+ * @property {Function} toast   show a toast
+ * @property {Function} refreshFlags  re-check flagged items
+ * @property {Function} t       translate a key
+ */
+
+/** @type {MenuSessionDeps} */
 let deps = {
     render() {},
     badge() {},
@@ -33,7 +43,7 @@ let deps = {
 
 /**
  * Wire the UI/notify side effects. Called once from index.js at boot.
- * @param {Partial<typeof deps>} d
+ * @param {Partial<MenuSessionDeps>} d
  */
 export function initMenuSession(d) {
     deps = { ...deps, ...d };
@@ -42,7 +52,9 @@ export function initMenuSession(d) {
 /**
  * The re-render tail: redraw the visible weeks, then optionally the next-week
  * badge and the alarm bell. Every state change goes through here.
- * @param {{ badge?: boolean, bell?: boolean }} [opts]
+ * @param {Object} [opts]
+ * @param {boolean} [opts.badge]
+ * @param {boolean} [opts.bell]
  */
 export function publish({ badge = false, bell = false } = {}) {
     deps.render();
@@ -81,7 +93,14 @@ export function saveHighlightTags() {
  * Apply freshly loaded menu state, optionally cache it, then refresh.
  * `after` runs between the state write and the re-render (e.g. updateAuthUI,
  * updateLastUpdatedTime) so the existing order is preserved exactly.
- * @param {{ allWeeks: any[], week?: number, year?: number, cache?: boolean, badge?: boolean, bell?: boolean, after?: () => void }} opts
+ * @param {Object} opts
+ * @param {any[]} opts.allWeeks
+ * @param {number} [opts.week]
+ * @param {number} [opts.year]
+ * @param {boolean} [opts.cache]
+ * @param {boolean} [opts.badge]
+ * @param {boolean} [opts.bell]
+ * @param {() => void} [opts.after]
  */
 export function loadMenu({ allWeeks: weeks, week, year, cache = false, badge = true, bell = true, after }) {
     setAllWeeks(weeks);
