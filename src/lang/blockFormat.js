@@ -1,6 +1,6 @@
 // @ts-check
 
-import { splitTopLevel, GERMAN_FUNCTION_WORDS, scoreSplit, resolveBoundary } from './internals.js';
+import { splitTopLevel, GERMAN_FUNCTION_WORDS, scoreSplit, resolveBoundary, unresolvedSplit } from './internals.js';
 
 // Bessa changed the menu layout in 2026-04: descriptions no longer interleave
 // "DE1 / EN1 DE2 / EN2" pairs. Instead one German block carries the allergen
@@ -471,13 +471,9 @@ export function splitBlockFormat(normalizedText, langModel) {
         englishBlock
     );
     const pieces = [...inlinePieces, englishBlock.replace(/\s+/g, ' ').trim()];
-    return {
-        courses: null,
+    return unresolvedSplit({
         de: bulletList(merged.map(c => withCode(c.text, c.code))),
         en: bulletList(pieces),
         raw: '• ' + normalizedText,
-        label: 'medium',
-        confidence: 0.6,
-        subScores: { anchor: 1, purity: 0.5, course: 0.6, coverage: 0.9 }
-    };
+    });
 }
