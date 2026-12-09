@@ -5,6 +5,7 @@ import { githubHeaders } from './api.js';
 import { placeOrder, cancelOrder, toggleFlag, showToast, checkHighlight } from './actions.js';
 import { t } from './i18n.js';
 import { getMainCourseLine, sanitizeDishQuery, buildGoogleImageUrl, fetchDishImages } from './image_search.js';
+import { charAffinities } from './lang/segmenter.js';
 import { tracker } from './stats-tracker.js';
 
 // Dish image search hover-dwell popup state (FR-125, event-flow spec)
