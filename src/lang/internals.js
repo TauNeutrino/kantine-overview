@@ -208,3 +208,30 @@ export function scoreSplit({ courses, notes, raw, langModel }) {
 export function hasSeparatorSlash(text) {
     return (text || '').replace(/\([^)]*\)/g, '').indexOf('/') !== -1;
 }
+
+// The graceful tier: the translation block could not be distributed across the
+// German courses (blockFormat.js). It is a fixed low-confidence outcome. The
+// values live here, next to scoreSplit, so the confidence/label policy is in
+// one place instead of hardcoded at the call site.
+export const GRACEFUL_TIER = Object.freeze({
+    label: 'medium',
+    confidence: 0.6,
+    subScores: Object.freeze({ anchor: 1, purity: 0.5, course: 0.6, coverage: 0.9 }),
+});
+
+/**
+ * Build the result for a split whose English block could not be distributed.
+ * Same shape as scoreSplit's buildResult; `courses` is null (no per-course
+ * split was resolved).
+ */
+export function unresolvedSplit({ de, en, raw, courses = null }) {
+    return {
+        courses,
+        de,
+        en,
+        raw,
+        label: GRACEFUL_TIER.label,
+        confidence: GRACEFUL_TIER.confidence,
+        subScores: { ...GRACEFUL_TIER.subScores },
+    };
+}
