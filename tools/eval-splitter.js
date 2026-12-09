@@ -7,19 +7,7 @@ function cleanSrc(src) {
 }
 
 eval(
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/types.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/normalize.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/templates.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/langModel.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/langModelSeed.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/loanwords.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/alignTrailing.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/segment.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/boundary.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/score.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/blockFormat.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/dishes.js'),'utf8')) + '\n' +
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/splitter.js'),'utf8'))
+  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/segmenter.js'),'utf8'))
 );
 
 const data = JSON.parse(fs.readFileSync(path.join(ROOT,'tests/test_kantine_menuCache.json'),'utf8'));

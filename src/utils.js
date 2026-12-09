@@ -68,7 +68,7 @@ export function getRelativeTime(date) {
 }
 
 // === Language Filter (FR-100) ===
-import { splitLanguage } from './lang/splitter.js';
+import { splitLanguage } from './lang/segmenter.js';
 
 export { splitLanguage };
 

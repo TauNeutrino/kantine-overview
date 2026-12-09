@@ -22,16 +22,8 @@ const tests = Object.freeze([
   { file: 'tests/test_api.js' },
   { file: 'tests/stats-tracker.test.js' },
   { file: 'tests/test_image_search.js' },
+  { file: 'tests/test_segmenter.js' },
   { file: 'tests/test_worker_scoring.js' },
-  { file: 'tests/test_langmodel.js' },
-  { file: 'tests/test_templates.js' },
-  { file: 'tests/test_normalize.js' },
-  { file: 'tests/test_segment.js' },
-  { file: 'tests/test_boundary.js' },
-  { file: 'tests/test_score.js' },
-  { file: 'tests/test_align_trailing.js' },
-  { file: 'tests/test_block_format.js' },
-  { file: 'tests/test_splitter.js' },
   { file: 'tests/test_heatmap.js' },
 
   // ── language regression gate (fixtures + snapshot) ───────────────────
