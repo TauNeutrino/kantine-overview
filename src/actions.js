@@ -2,7 +2,7 @@ import { authToken, currentUser, orderMap, userFlags, pollIntervalId, highlightT
 import { getISOWeek, getWeekYear, escapeHtml, getRelativeTime, isNewer } from './utils.js';
 import { API_BASE, VENUE_ID, MENU_ID, VENUE_TIME_ZONE, POLL_INTERVAL_MS, GITHUB_API, INSTALLER_BASE, LS } from './constants.js';
 import { apiHeaders, githubHeaders } from './api.js';
-import { renderVisibleWeeks, updateNextWeekBadge, updateAlarmBell } from './ui_helpers.js';
+import { loadMenu, publish, refreshBell, saveMenuCache, saveFlags, removeTag } from './menu_session.js';
 import { t } from './i18n.js';
 import { tracker } from './stats-tracker.js';
 
@@ -49,7 +49,7 @@ export function updateAuthUI() {
         userIdDisplay.textContent = '';
     }
 
-    renderVisibleWeeks();
+    publish();
 }
 
 export async function fetchOrders() {
@@ -75,8 +75,7 @@ export async function fetchOrders() {
                 }
             }
             setOrderMap(newOrderMap);
-            renderVisibleWeeks();
-            updateNextWeekBadge();
+            publish({ badge: true });
         }
     } catch (error) {
         console.error('Error fetching orders:', error);
@@ -516,7 +515,7 @@ export async function placeOrder(date, articleId, name, price, description) {
             if (userFlags.has(flagId)) {
                 userFlags.delete(flagId);
                 saveFlags();
-                updateAlarmBell();
+                refreshBell();
             }
 
             await fetchOrders();
@@ -569,9 +568,6 @@ export async function cancelOrder(date, articleId, name) {
     }
 }
 
-export function saveFlags() {
-    localStorage.setItem('kantine_flags', JSON.stringify([...userFlags]));
-}
 
 export async function refreshFlaggedItems() {
     if (userFlags.size === 0) return;
@@ -646,8 +642,7 @@ export async function refreshFlaggedItems() {
 
         // Always update the check timestamp and bell status
         localStorage.setItem('kantine_flagged_items_last_checked', new Date().toISOString());
-        updateAlarmBell();
-        renderVisibleWeeks();
+        publish({ bell: true });
 
         showToast(`${userFlags.size} ${userFlags.size === 1 ? t('menuSingular') : t('menuPlural')} ${t('menuChecked')}`, 'info');
     } finally {
@@ -699,8 +694,7 @@ export async function refreshMenuForDate(dateStr) {
         
         if (updated) {
             saveMenuCache();
-            renderVisibleWeeks();
-            updateNextWeekBadge();
+            publish({ badge: true });
         }
     } catch (e) {
         console.error('Error refreshing menu date', dateStr, e);
@@ -708,29 +702,6 @@ export async function refreshMenuForDate(dateStr) {
 }
 
 
-export function toggleFlag(date, articleId, name, cutoff) {
-    const id = `${date}_${articleId}`;
-    let flagAdded = false;
-    if (userFlags.has(id)) {
-        userFlags.delete(id);
-        showToast(`${t('flagRemoved')} ${name}`, 'success');
-    } else {
-        userFlags.add(id);
-        flagAdded = true;
-        showToast(`${t('flagActivated')} ${name}`, 'success');
-        if (Notification.permission === 'default') {
-            Notification.requestPermission();
-        }
-    }
-    saveFlags();
-
-    if (flagAdded) {
-        refreshFlaggedItems();
-    } else {
-        updateAlarmBell();
-        renderVisibleWeeks();
-    }
-}
 
 export function cleanupExpiredFlags() {
     const now = new Date();
@@ -837,43 +808,11 @@ export async function pollFlaggedItems() {
     }
 
     localStorage.setItem('kantine_flagged_items_last_checked', new Date().toISOString());
-    updateAlarmBell();
+    refreshBell();
 }
 
-export function saveHighlightTags() {
-    localStorage.setItem('kantine_highlightTags', JSON.stringify(highlightTags));
-    renderVisibleWeeks();
-    updateNextWeekBadge();
-}
 
-export function addHighlightTag(tag) {
-    if (!tag) return false;
-    tag = tag.trim();
-    if (tag.length < 2) {
-        showToast('Tag muss mindestens 2 Zeichen lang sein.', 'error');
-        return false;
-    }
-    if (tag.length > 20) {
-        showToast('Tag darf maximal 20 Zeichen lang sein.', 'error');
-        return false;
-    }
-    // Only allow alphanumeric characters, spaces and common special chars for food
-    if (!/^[a-zA-Z0-9äöüÄÖÜß\s\-\.]+$/.test(tag)) {
-        showToast('Ungültige Zeichen im Tag.', 'error');
-        return false;
-    }
-    if (highlightTags.includes(tag)) return false;
-    const newTags = [...highlightTags, tag];
-    setHighlightTags(newTags);
-    saveHighlightTags();
-    return true;
-}
 
-export function removeHighlightTag(tag) {
-    const newTags = highlightTags.filter(t => t !== tag);
-    setHighlightTags(newTags);
-    saveHighlightTags();
-}
 
 export function renderTagsList() {
     const list = document.getElementById('tags-list');
@@ -892,7 +831,7 @@ export function renderTagsList() {
         removeBtn.innerHTML = '&times;';
         removeBtn.title = t('removeTagTooltip') || 'Entfernen';
         removeBtn.onclick = () => {
-            removeHighlightTag(tag);
+            removeTag(tag);
             renderTagsList();
         };
         badge.appendChild(removeBtn);
@@ -909,26 +848,18 @@ export function checkHighlight(text) {
 const CACHE_KEY = 'kantine_menuCache';
 const CACHE_TS_KEY = 'kantine_menuCacheTs';
 
-export function saveMenuCache() {
-    try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify(allWeeks));
-        localStorage.setItem(CACHE_TS_KEY, new Date().toISOString());
-    } catch (e) {
-        console.warn('Failed to cache menu data:', e);
-    }
-}
 
 export function loadMenuCache() {
     try {
         const cached = localStorage.getItem(CACHE_KEY);
         const cachedTs = localStorage.getItem(CACHE_TS_KEY);
         if (cached) {
-            setAllWeeks(JSON.parse(cached));
-            setCurrentWeekNumber(getISOWeek(new Date()));
-            setCurrentYear(new Date().getFullYear());
-            renderVisibleWeeks();
-            updateNextWeekBadge();
-            updateAlarmBell();
+            loadMenu({
+                allWeeks: JSON.parse(cached),
+                week: getISOWeek(new Date()),
+                year: new Date().getFullYear(),
+                cache: false,
+            });
             if (cachedTs) updateLastUpdatedTime(cachedTs);
 
 
@@ -1116,19 +1047,16 @@ export async function loadMenuDataFromAPI() {
         newAllWeeks.forEach(w => {
             if (w.days) w.days.sort((a, b) => a.date.localeCompare(b.date));
         });
-        setAllWeeks(newAllWeeks);
-
-        saveMenuCache();
-
-        updateLastUpdatedTime(new Date().toISOString());
-
-        setCurrentWeekNumber(getISOWeek(new Date()));
-        setCurrentYear(new Date().getFullYear());
-
-        updateAuthUI();
-        renderVisibleWeeks();
-        updateNextWeekBadge();
-        updateAlarmBell();
+        loadMenu({
+            allWeeks: newAllWeeks,
+            week: getISOWeek(new Date()),
+            year: new Date().getFullYear(),
+            cache: true,
+            after: () => {
+                updateLastUpdatedTime(new Date().toISOString());
+                updateAuthUI();
+            },
+        });
 
         progressMessage.textContent = 'Fertig!';
         setTimeout(() => progressModal.classList.add('hidden'), 500);
@@ -1179,7 +1107,7 @@ export function updateLastUpdatedTime(isoTimestamp) {
         lastUpdatedIntervalId = setInterval(() => {
             if (lastUpdatedTimestamp) {
                 updateLastUpdatedTime(lastUpdatedTimestamp);
-                updateAlarmBell();
+                refreshBell();
             }
         }, 60 * 1000);
     }

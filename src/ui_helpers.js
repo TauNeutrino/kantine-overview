@@ -2,7 +2,8 @@ import { authToken, currentUser, orderMap, userFlags, allWeeks, currentWeekNumbe
 import { getISOWeek, getWeekYear, translateDay, escapeHtml, getRelativeTime, isNewer, getLocalizedText, splitLanguage, buildSplitFeedbackUrl } from './utils.js';
 import { GITHUB_API, GITHUB_REPO, RAW_INSTALLER_BASE, GITHUB_FILE_BASE, CLIENT_VERSION, LS, DEV_MODE_PW_HASH, MIN_BOOTLOADER_VERSION, DISH_IMAGE_HOVER_MS, DISH_IMAGE_CAROUSEL_INTERVAL_MS } from './constants.js';
 import { githubHeaders } from './api.js';
-import { placeOrder, cancelOrder, toggleFlag, showToast, checkHighlight } from './actions.js';
+import { placeOrder, cancelOrder, showToast, checkHighlight } from './actions.js';
+import { setFlag } from './menu_session.js';
 import { t } from './i18n.js';
 import { getMainCourseLine, sanitizeDishQuery, buildGoogleImageUrl, fetchDishImages } from './image_search.js';
 import { charAffinities } from './lang/segmenter.js';
@@ -692,7 +693,7 @@ export function createDayCard(day) {
             flagBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 const btn = e.currentTarget;
-                toggleFlag(btn.dataset.date, parseInt(btn.dataset.article), btn.dataset.name, btn.dataset.cutoff);
+                setFlag(btn.dataset.date, parseInt(btn.dataset.article), btn.dataset.name, btn.dataset.cutoff);
             });
         }
 

@@ -9,8 +9,10 @@ window.__kantine_load_start = Date.now();
 
 import { injectUI } from './ui.js';
 import { bindEvents } from './events.js';
-import { updateAuthUI, cleanupExpiredFlags, loadMenuCache, isCacheFresh, loadMenuDataFromAPI, startPolling } from './actions.js';
-import { checkForUpdates, checkBootloaderVersion } from './ui_helpers.js';
+import { updateAuthUI, cleanupExpiredFlags, loadMenuCache, isCacheFresh, loadMenuDataFromAPI, startPolling, showToast, refreshFlaggedItems } from './actions.js';
+import { checkForUpdates, checkBootloaderVersion, renderVisibleWeeks, updateNextWeekBadge, updateAlarmBell } from './ui_helpers.js';
+import { initMenuSession } from './menu_session.js';
+import { t } from './i18n.js';
 import { authToken } from './state.js';
 import { tracker } from './stats-tracker.js';
 import { computeUserHash } from './stats-hash.js';
@@ -62,6 +64,15 @@ if (!window.__KANTINE_LOADED) {
             pending = tracker.getPendingFlush();
         }
     })();
+
+    initMenuSession({
+        render: renderVisibleWeeks,
+        badge: updateNextWeekBadge,
+        bell: updateAlarmBell,
+        toast: showToast,
+        refreshFlags: refreshFlaggedItems,
+        t,
+    });
 
     injectUI();
     bindEvents();

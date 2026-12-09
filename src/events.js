@@ -1,6 +1,8 @@
 import { displayMode, authToken, userFlags, langMode, setLangMode, setDisplayMode, setAuthToken, setCurrentUser, setOrderMap } from './state.js';
-import { updateAuthUI, loadMenuDataFromAPI, fetchOrders, startPolling, stopPolling, fetchFullOrderHistory, addHighlightTag, renderTagsList, refreshFlaggedItems } from './actions.js';
-import { renderVisibleWeeks, openVersionMenu, updateNextWeekBadge, updateAlarmBell, syncMenuItemHeights, checkBootloaderVersion, closeDishImageModal } from './ui_helpers.js';
+import { updateAuthUI, loadMenuDataFromAPI, fetchOrders, startPolling, stopPolling, fetchFullOrderHistory, renderTagsList, refreshFlaggedItems } from './actions.js';
+import { addTag } from './menu_session.js';
+import { openVersionMenu, syncMenuItemHeights, checkBootloaderVersion, closeDishImageModal } from './ui_helpers.js';
+import { publish } from './menu_session.js';
 import { API_BASE, LS } from './constants.js';
 import { tracker } from './stats-tracker.js';
 import { apiHeaders } from './api.js';
@@ -103,9 +105,7 @@ function updateUILanguage() {
     }
 
     // Re-render dynamic parts that may use t()
-    renderVisibleWeeks();
-    updateNextWeekBadge();
-    updateAlarmBell();
+    publish({ badge: true, bell: true });
     checkBootloaderVersion();
 }
 
@@ -232,7 +232,7 @@ export function bindEvents() {
 
     btnAddTag.addEventListener('click', () => {
         const tag = tagInput.value;
-        if (addHighlightTag(tag)) {
+        if (addTag(tag)) {
             tagInput.value = '';
             renderTagsList();
         }
@@ -270,7 +270,7 @@ export function bindEvents() {
             setDisplayMode('this-week');
             btnThisWeek.classList.add('active');
             btnNextWeek.classList.remove('active');
-            renderVisibleWeeks();
+            publish();
             tracker.increment('week_nav');
         }
     });
@@ -281,7 +281,7 @@ export function bindEvents() {
             setDisplayMode('next-week');
             btnNextWeek.classList.add('active');
             btnThisWeek.classList.remove('active');
-            renderVisibleWeeks();
+            publish();
             tracker.increment('week_nav');
         }
     });
@@ -390,7 +390,7 @@ export function bindEvents() {
         setOrderMap(new Map());
         stopPolling();
         updateAuthUI();
-        renderVisibleWeeks();
+        publish();
         tracker.increment('logout');
     });
 

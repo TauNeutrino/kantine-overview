@@ -8,6 +8,7 @@
 
 - `index.js` Webpack entry; boot sequence.
 - `state.js` Singleton module-level state and setters.
+- `menu_session.js` Owns "state changed ⇒ UI updated": the re-render/notify tail plus the menu/flag/tag operations. Deps (render, toast, …) are injected at boot so this module has no import cycle.
 - `actions.js` Business logic, API calls, orders, cache, flags, polling.
 - `ui.js` Initial DOM skeleton injection.
 - `ui_helpers.js` Render functions: day cards, toasts, version modal, alarm bell.
@@ -40,9 +41,9 @@
 
 Bessa API → `api.js` headers → `actions.js` → `state.js` → `ui_helpers.js` → DOM.
 
-`loadMenuDataFromAPI` fetches menu and user data, populates `allWeeks` and `authToken`. `renderVisibleWeeks` reads `allWeeks` and redraws visible day cards. `showToast` and `updateAlarmBell` provide feedback. Event handlers in `events.js` call actions, which mutate state and trigger re-renders.
+`loadMenuDataFromAPI` fetches menu and user data, populates `allWeeks` and `authToken`. `renderVisibleWeeks` reads `allWeeks` and redraws visible day cards. `showToast` provides feedback. Re-rendering and notify (badge, alarm bell) go through `menu_session.publish()`; the flag and highlight-tag operations (`setFlag`, `addTag`, `removeTag`) and the menu load (`loadMenu`) live in `menu_session.js` so callers no longer hand-sequence "state → cache → render → notify".
 
-`actions.js` imports `renderVisibleWeeks`, `updateNextWeekBadge`, and `updateAlarmBell` from `ui_helpers.js`. `ui_helpers.js` imports `placeOrder`, `cancelOrder`, `toggleFlag`, `showToast`, and `checkHighlight` from `actions.js`. The circular dependency is resolved by ES module runtime semantics.
+`menu_session.js` owns the re-render/notify tail and the flag/tag/menu operations; its render/notify/toast dependencies are injected in `index.js` at boot, so it imports only `state.js` and `constants.js` (no import cycle). `ui_helpers.js` imports `placeOrder`/`cancelOrder` from `actions.js` and `setFlag` from `menu_session.js`; `actions.js` imports `publish`/`loadMenu`/cache helpers from `menu_session.js`. The former `actions.js` ↔ `ui_helpers.js` cycle is gone.
 
 ## CONVENTIONS
 
@@ -56,4 +57,4 @@ Bessa API → `api.js` headers → `actions.js` → `state.js` → `ui_helpers.j
 ## ANTI-PATTERNS
 
 - Do not import `src/lang/` internals directly; go through `src/utils.js`.
-- Do not introduce new two-way imports between `actions.js` and `ui_helpers.js`; the existing circular dependency is intentional and resolved by ES modules.
+- Do not reintroduce an `actions.js` ↔ `ui_helpers.js` import cycle; route re-render/notify through `menu_session.publish()` instead. `menu_session.js` must stay a leaf (imports only `state.js`/`constants.js`) — the render/toast deps are injected, never imported.
