@@ -1,6 +1,6 @@
 // @ts-check
 
-import { splitTopLevel, GERMAN_FUNCTION_WORDS, scoreSplit, resolveBoundary } from './segmenter.js';
+import { splitTopLevel, GERMAN_FUNCTION_WORDS, scoreSplit, resolveBoundary } from './internals.js';
 
 // Bessa changed the menu layout in 2026-04: descriptions no longer interleave
 // "DE1 / EN1 DE2 / EN2" pairs. Instead one German block carries the allergen

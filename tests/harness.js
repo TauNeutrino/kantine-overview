@@ -101,6 +101,7 @@ const LANG_PIPELINE = Object.freeze([
   'src/lang/loanwords.js',
   'src/lang/langModel.js',
   'src/lang/langModelSeed.js',
+  'src/lang/internals.js',
   'src/lang/segmenter.js',
   'src/lang/blockFormat.js',
 ]);

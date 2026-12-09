@@ -23,6 +23,9 @@ const tests = Object.freeze([
   { file: 'tests/stats-tracker.test.js' },
   { file: 'tests/test_image_search.js' },
   { file: 'tests/test_segmenter.js' },
+  { file: 'tests/test_block_format.js' },
+  { file: 'tests/test_splitter.js' },
+  { file: 'tests/test_langmodel.js' },
   { file: 'tests/test_worker_scoring.js' },
   { file: 'tests/test_heatmap.js' },
 
