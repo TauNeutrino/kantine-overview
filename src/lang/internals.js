@@ -175,7 +175,7 @@ export function scoreSplit({ courses, notes, raw, langModel }) {
     coverage * WEIGHT_COVERAGE
   ));
 
-  const corrupted = courses.some(c => hasSeparatorSlash(c.en) || hasSeparatorSlash(c.de));
+  const corrupted = courses.some(c => (hasSeparatorSlash(c.en) || hasSeparatorSlash(c.de)) && !c.internalSlash);
   const suspiciousCourseCount = courses.length === 2;
 
   let label = 'low';

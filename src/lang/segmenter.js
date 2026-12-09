@@ -141,6 +141,14 @@ function normalize(text) {
         }
     }
 
+    // 3a. Park a leading all-caps menu label (e.g. "WEIHNACHSMENÜ:") as a note
+    //     so it does not pollute the course text.
+    const labelMatch = modifiedText.match(/^([A-ZÄÖÜ][A-ZÄÖÜ\s]*?):\s/);
+    if (labelMatch) {
+        notes.push((labelMatch[1].trim() + ':').trim());
+        modifiedText = modifiedText.slice(labelMatch[0].length).trim();
+    }
+
     // 3. Collapse whitespace
     modifiedText = modifiedText.replace(/\s{2,}/g, ' ').trim();
 
@@ -430,6 +438,31 @@ function splitDishes(text, langModel) {
     // Fusilli with ..."). If the word opening the tail (EN_2) also occurs
     // inside mid, it most likely opens DE_2 — pass it as a bonus signal.
     const k = findDishBoundary(mid, langModel, headBonusKey(mid, tail));
+
+    // No language boundary found inside `mid`: the segment between the first
+    // two slashes is monolingual (usually the English side of dish 1). The
+    // second slash is either internal to that English side ("thyme sauce /
+    // vegetables") or a real dish separator whose tail opens a glued DE/EN
+    // pair ("Currywurst mit Pommes (Pork) Curry sausage with fries"). Only a
+    // capitalized German dish name (or a bare capitalized brand word) opening
+    // the tail marks a separator; everything else stays on the English side.
+    if (k === -1) {
+        if (opensGluedDish(tail, langModel)) {
+            const first = { de: de1, en: mid.join(' ').trim() || de1, mono: false }
+            // The tail may itself carry the usual slash structure
+            // ("DE2 / EN2 DE3 / EN3") — let the recursion read it.
+            if (tail.includes('/')) return [first, ...splitDishes(tail, langModel)]
+            const cut = findTrailingBoundary(tail, langModel)
+            if (cut !== -1) {
+                const words = tail.split(/\s+/)
+                return [first, { de: words.slice(0, cut).join(' '), en: words.slice(cut).join(' '), mono: false }]
+            }
+            return [first, { de: tail, en: tail, mono: true }]
+        }
+        const en1 = tokens.slice(s1 + 1).join(' ').trim()
+        return [{ de: de1, en: en1 || de1, mono: false }]
+    }
+
     const en1 = mid.slice(0, k).join(' ').trim();
     const de2 = mid.slice(k).join(' ').trim();
 
@@ -456,36 +489,103 @@ function headBonusKey(midTokens, tail) {
 // data capitalizes freely ("Indian: Mix Sabji", "Vegetables"), so a hard
 // "capital => German" rule drowns the model signal. It only breaks ties.
 function findDishBoundary(midTokens, langModel, headKey = '') {
-    const n = midTokens.length;
-    if (n <= 1) return n;
+    const n = midTokens.length
+    if (n <= 1) return -1
 
-    const EPS = 1e-9;
-    const HEAD_BONUS = 3.0;
-    const scores = midTokens.map(t => isLoanword(t) ? 0 : langModel.scoreLang(t));
-    const norm = t => String(t).toLowerCase().replace(/[^a-zäöüß]/g, '');
+    const EPS = 1e-9
+    const HEAD_BONUS = 3.0
+    const scores = midTokens.map(t => isLoanword(t) ? 0 : langModel.scoreLang(t))
+    const norm = t => String(t).toLowerCase().replace(/[^a-zäöüß]/g, '')
 
-    let bestK = 1;
-    let bestPenalty = Infinity;
-    let bestCap = -1;
+    let bestK = -1
+    let bestPenalty = Infinity
+    let bestCap = -1
+    let found = false
 
     for (let k = 1; k < n; k++) {
+        // Guard: a real dish boundary starts at a capitalized word (the German
+        // dish name). An internal slash inside an English list such as
+        // "sauce / vegetables" never sits before a capital, so it is rejected.
+        if (!/^[A-ZÄÖÜ]/.test(midTokens[k])) continue
+
         // Left of the boundary should be English, right should be German:
         // penalize German evidence left + English evidence right.
-        let penalty = 0;
-        for (let i = 0; i < k; i++) if (scores[i] > 0) penalty += scores[i];
-        for (let i = k; i < n; i++) if (scores[i] < 0) penalty -= scores[i];
+        let penalty = 0
+        for (let i = 0; i < k; i++) if (scores[i] > 0) penalty += scores[i]
+        for (let i = k; i < n; i++) if (scores[i] < 0) penalty -= scores[i]
 
-        const cap = /^[A-ZÄÖÜ]/.test(midTokens[k]) ? 1 : 0;
-        if (headKey && norm(midTokens[k]) === headKey && cap) penalty -= HEAD_BONUS;
+        const cap = /^[A-ZÄÖÜ]/.test(midTokens[k]) ? 1 : 0
+        if (headKey && norm(midTokens[k]) === headKey && cap) penalty -= HEAD_BONUS
 
         if (penalty < bestPenalty - EPS || (Math.abs(penalty - bestPenalty) <= EPS && cap > bestCap)) {
-            bestPenalty = penalty;
-            bestCap = cap;
-            bestK = k;
+            bestPenalty = penalty
+            bestCap = cap
+            bestK = k
+            found = true
         }
     }
 
-    return bestK;
+    if (!found) return -1
+    return bestK
+}
+
+// Language boundary inside a glued "DE ... EN" pair (the tail of a split whose
+// dish separator slash sits before the German dish name). Mirrors
+// findDishBoundary with the languages swapped: penalize English evidence left
+// of the boundary and German evidence right of it, and require both halves to
+// read decisively (left German, right English) — the same confidence pattern
+// resolveBoundary/resolveInlineBoundary apply. Ingredient parentheticals stay
+// with the left (German) dish, so a boundary never opens right before one
+// ("Pommes (Pork) Curry sausage").
+function findTrailingBoundary(tail, langModel) {
+    const words = String(tail || '').trim().split(/\s+/)
+    const n = words.length
+    if (n <= 1) return -1
+
+    const EPS = 1e-9
+    const MIN_LEFT_GERMAN = 1.0
+    const MIN_RIGHT_ENGLISH = -3.0
+    const scores = words.map(w => isLoanword(w) ? 0 : langModel.scoreLang(w))
+
+    let bestK = -1
+    let bestPenalty = Infinity
+    let bestCap = -1
+
+    for (let k = 1; k < n; k++) {
+        if (/^\(/.test(words[k])) continue
+
+        const leftText = words.slice(0, k).join(' ')
+        const rightText = words.slice(k).join(' ')
+        const leftScore = langModel.scoreLang(leftText)
+        const rightScore = langModel.scoreLang(rightText)
+        if (leftScore < MIN_LEFT_GERMAN || rightScore > MIN_RIGHT_ENGLISH) continue
+
+        let penalty = 0
+        for (let i = 0; i < k; i++) if (scores[i] < 0) penalty -= scores[i]
+        for (let i = k; i < n; i++) if (scores[i] > 0) penalty += scores[i]
+
+        const cap = /^[A-ZÄÖÜ]/.test(words[k]) ? 1 : 0
+        if (penalty < bestPenalty - EPS || (Math.abs(penalty - bestPenalty) <= EPS && cap > bestCap)) {
+            bestPenalty = penalty
+            bestCap = cap
+            bestK = k
+        }
+    }
+
+    return bestK
+}
+
+// The slash after a monolingual `mid` opens a new dish when the tail starts
+// with a capitalized German dish name (issue #34, W17). A bare capitalized
+// word is a mono course ("Corny"); longer tails must not read entirely
+// English, otherwise the slash is internal to an English list
+// ("Chef salad with chicken and egg") and the whole remainder stays on the
+// English side.
+function opensGluedDish(tail, langModel) {
+    const words = String(tail || '').trim().split(/\s+/)
+    const first = words[0] || ''
+    if (!/^[A-ZÄÖÜ]/.test(first)) return false
+    return words.length === 1 || !isStronglyEnglish(tail, langModel)
 }
 
 /* ── segment: text -> candidate courses ────────────────────────────── */
@@ -643,6 +743,8 @@ function repairMergedCourses(courses, langModel) {
                 });
                 continue;
             }
+            // No split found: slash is internal to a single bilingual dish.
+            course.internalSlash = true;
         }
         repaired.push(course);
     }
@@ -661,7 +763,7 @@ function peelGluedTailFromUnanchored(courses, langModel) {
                     course.mono = false;
                 } else {
                     courses[i].en = enPart;
-                    courses.splice(i + 1, 0, { de: deCut, en: deCut, mono: true, anchored: false });
+                    courses.splice(i + 1, 0, { de: deCut, en: deCut, mono: true, anchored: false, internalSlash: false });
                 }
             }
         }
@@ -687,7 +789,7 @@ function peelTrailingMonoCourse(courses) {
         ? deWords.slice(0, -1).join(' ')
         : deNoAllergen;
 
-    courses[1] = { de: newDe, en: newEn, allergen: '', mono: newDe === newEn, anchored: false };
+    courses[1] = { de: newDe, en: newEn, allergen: '', mono: newDe === newEn, anchored: false, internalSlash: courses[1].internalSlash };
     const monoText = allergen ? `${word} (${allergen})` : word;
     courses.push({ de: monoText, en: monoText, allergen, mono: true, anchored: !!allergen });
     return courses;

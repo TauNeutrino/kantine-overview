@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-07",
+ "generated": "2026-12-09",
  "datasets": [
   {
    "name": "menu-cache-2026-02..09",
@@ -1483,11 +1483,11 @@
     },
     {
      "id": "2026-W17 2026-04-20 M2 Gourmetteller MO 2",
-     "label": "medium",
-     "conf": 0.74,
+     "label": "high",
+     "conf": 0.87,
      "de": 3,
      "en": 3,
-     "sig": "3289fca1"
+     "sig": "33276635"
     },
     {
      "id": "2026-W17 2026-04-20 M3F Basisch und Glutenarm MO 2",
@@ -3636,10 +3636,10 @@
     {
      "id": "2026-W27 2026-06-29 M3 Basisch und Glutenarm MO",
      "label": "high",
-     "conf": 0.81,
+     "conf": 0.87,
      "de": 3,
      "en": 3,
-     "sig": "038e6299"
+     "sig": "7dfffe0b"
     },
     {
      "id": "2026-W27 2026-06-29 M4 Ginko vegan MO",

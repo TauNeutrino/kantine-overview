@@ -7,7 +7,12 @@ function cleanSrc(src) {
 }
 
 eval(
-  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/segmenter.js'),'utf8'))
+  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/loanwords.js'),'utf8')) + '\n' +
+  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/langModel.js'),'utf8')) + '\n' +
+  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/langModelSeed.js'),'utf8')) + '\n' +
+  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/internals.js'),'utf8')) + '\n' +
+  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/segmenter.js'),'utf8')) + '\n' +
+  cleanSrc(fs.readFileSync(path.join(ROOT,'src/lang/blockFormat.js'),'utf8'))
 );
 
 const data = JSON.parse(fs.readFileSync(path.join(ROOT,'tests/test_kantine_menuCache.json'),'utf8'));
