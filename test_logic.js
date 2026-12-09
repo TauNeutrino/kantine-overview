@@ -113,7 +113,8 @@ try {
       'loanwords.js',     // no deps
       'langModelSeed.js', // no deps — exports LANG_MODEL_SEED
       'langModel.js',     // createLangModel(seed) — seed passed by caller
-      'segmenter.js',     // the whole DE/EN pipeline (normalize, templates, segment, boundary, score, dishes, alignTrailing)
+      'internals.js',     // shared seams (splitTopLevel, GERMAN_FUNCTION_WORDS, scoreSplit, resolveBoundary)
+      'segmenter.js',     // the whole DE/EN pipeline (normalize, templates, segment, dishes, alignTrailing)
       'blockFormat.js',   // depends on segmenter helpers
     ];
     for (const file of langModules) {
