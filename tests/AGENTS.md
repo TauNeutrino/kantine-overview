@@ -38,4 +38,5 @@ The kantine-overview test suite is a collection of plain Node scripts. There is 
 - Do not `require` files from `src/` directly — they are ES6 modules; load them through the harness.
 - Keep assertion helpers inside the test file; do not add a shared assertion library (the harness loads modules and provides default stubs, it asserts nothing).
 - Name unit tests `test_<topic>.js` and integration/smoke tests `<topic>.test.js`.
+- **A missing `import` in `src/` is invisible to the vm-based tests**: `loadModules` concatenates files and promotes declarations to sandbox globals, so a symbol used without its import still resolves in `test_segmenter.js` & co. Only the bundle tests (`test_logic.js`, `tests/test_dom.js`) catch it, because webpack resolves real ES imports. After touching imports in `src/`, run a bundle test too — or build the bundle and check it.
 -
