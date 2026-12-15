@@ -389,6 +389,55 @@ function repairSlashTail(courses, langModel) {
     }));
 }
 
+// A repeated allergen anchor can pair the trailing English translation of the
+// previous course with the next German comma dish: "DE1 / EN1 / DE2 (AFO),
+// DE3 (F)/ EN2(AFO)" segments into "DE1 / EN1 / DE2 (AFO)" (split into soup
+// and mono main course AFO) and ", DE3 (F) / EN2 (AFO)". When a bilingual
+// course repeats the allergen anchor of the monolingual course before it and
+// its German side carries its own allergen code, the English side translates
+// the previous course and the German side is its own mono course.
+function repairRepeatedAnchorTranslation(courses, langModel) {
+    if (courses.length < 2) return courses
+
+    const changed = courses.slice()
+    let modified = false
+
+    for (let i = 1; i < changed.length; i++) {
+        const prev = changed[i - 1]
+        const cur = changed[i]
+        if (!prev.mono || !prev.allergen) continue
+        if (cur.mono || !cur.anchored || !cur.allergen) continue
+        if (prev.allergen !== cur.allergen) continue
+
+        const curEn = stripAllergenFromEnd(cur.en, cur.allergen)
+        if (!isStronglyEnglish(curEn, langModel)) continue
+
+        const curDe = stripAllergenFromEnd(cur.de, cur.allergen).replace(/^[\s,]+/, '').trim()
+        if (!curDe || isStronglyEnglish(curDe, langModel)) continue
+
+        const own = curDe.match(/\(([A-Z](?:\s*,?\s*[A-Z])*)\)\s*$/)
+        if (!own) continue
+
+        changed[i - 1] = {
+            de: prev.de,
+            en: attachAllergenToPhrase(curEn, prev.allergen),
+            allergen: prev.allergen,
+            mono: false,
+            anchored: prev.anchored,
+        }
+        changed[i] = {
+            de: curDe,
+            en: curDe,
+            allergen: own[1].replace(/\s/g, ''),
+            mono: true,
+            anchored: true,
+        }
+        modified = true
+    }
+
+    return modified ? changed : courses
+}
+
 function alignTrailingEnglish(courses, langModel) {
     if (!Array.isArray(courses) || courses.length < 2) return courses;
 
@@ -871,6 +920,7 @@ export function splitLanguage(text, options = {}) {
     courses = mergeTrailingAnnotations(courses);
     courses = alignTrailingEnglish(courses, langModel);
     courses = repairMergedCourses(courses, langModel);
+    courses = repairRepeatedAnchorTranslation(courses, langModel);
     courses = peelGluedTailFromUnanchored(courses, langModel);
     courses = peelTrailingMonoCourse(courses);
 

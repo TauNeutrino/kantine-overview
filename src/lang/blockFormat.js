@@ -313,6 +313,16 @@ export function splitBlockFormat(normalizedText, langModel) {
         const text = segment.text.replace(/^\s*\/\s*/, '');
 
         const slashParts = splitTopLevelBy(text, '/');
+        // A slash run DE / EN / DE is the classic slash format (German dish,
+        // its translation, next German dish), even when shorter runs are
+        // handled as mixed segments below. Leave such rows to the regular
+        // pipeline instead of reading the trailing EN as a block translation.
+        if (slashParts.length > 2) {
+            const kinds = slashParts.map(p => classifySegment(p, langModel));
+            const classicSlashRun = kinds.some((kind, j) =>
+                kind === 'de' && kinds[j + 1] === 'en' && kinds[j + 2] === 'de');
+            if (classicSlashRun) return null;
+        }
         if (slashParts.length === 2) {
             const [left, right] = slashParts;
             const leftKind = classifySegment(left, langModel);
